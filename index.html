@@ -35,7 +35,7 @@
         <button class="help-fab" data-action="open-settings" title="設定"><span class="fab-icon">⚙</span><span class="fab-label">設定</span></button>
         <button class="help-fab" data-action="open-stats" title="每週統計"><span class="fab-icon">📊</span><span class="fab-label">每週統計</span></button>
         <button class="help-fab" data-action="open-rewards" title="獎勵"><span class="fab-icon">🎁</span><span class="fab-label">獎勵</span></button>
-        <button class="help-fab" data-action="open-expense" title="記一筆支出"><span class="fab-icon">💸</span><span class="fab-label">記帳</span></button>
+        <button class="help-fab exp-only" data-action="open-expense" title="記一筆支出"><span class="fab-icon">💸</span><span class="fab-label">記帳</span></button>
         <button class="help-fab" data-action="open-secretary" title="秘書"><span class="fab-icon">💬</span><span class="fab-label">秘書</span></button>
         <button class="help-fab" data-action="open-ai" title="AI 助理"><span class="fab-icon">🤖</span><span class="fab-label">AI 助理</span></button>
         <button class="help-fab float-fab" data-action="open-float" title="懸浮小視窗"><span class="fab-icon">⧉</span><span class="fab-label">懸浮小視窗</span></button>
@@ -240,6 +240,11 @@
                 <input type="checkbox" class="switch" id="setBgAudio">
             </label>
             <label class="setting-row">
+                <span class="setting-label">記帳功能<small>關掉後隱藏記帳按鈕與記帳提醒，Telegram 機器人也不會把「120 午餐」當成支出；已經記的資料會保留，打開就回來</small></span>
+                <input type="checkbox" class="switch" id="setExpOn">
+            </label>
+            <div class="exp-only">
+            <label class="setting-row">
                 <span class="setting-label">每天記帳提醒<small>時間到提醒你記今天的支出（有建立帳戶時才會提醒）</small></span>
                 <input type="checkbox" class="switch" id="setExpRemind">
             </label>
@@ -249,6 +254,7 @@
                     <input type="time" class="text-input rw-num" id="setExpTime" aria-label="記帳提醒時間">
                 </div>
                 <button class="action-btn small-btn" id="setExpCal">📅 加到 Google 日曆（網頁關著也會提醒）</button>
+            </div>
             </div>
             <div class="setting-row">
                 <span class="setting-label">正數多久問「還在做嗎」（分鐘）<small>之後每 30 分鐘再問一次；0＝不問</small></span>
@@ -264,11 +270,11 @@
                 <li>安裝成 App 的 Chrome：在主畫面長按蕃茄鐘圖示，也有這兩個捷徑。</li>
             </ul>
             <div class="data-actions">
-                <a class="action-btn link-btn" href="./?do=expense">💸 記帳</a>
+                <a class="action-btn link-btn exp-only" href="./?do=expense">💸 記帳</a>
                 <a class="action-btn link-btn" href="./?do=focus">▶ 開始專注</a>
             </div>
             <div class="data-actions">
-                <button class="action-btn" data-copy-link="expense">複製記帳連結</button>
+                <button class="action-btn exp-only" data-copy-link="expense">複製記帳連結</button>
                 <button class="action-btn" data-copy-link="focus">複製專注連結</button>
             </div>
         </div>
@@ -689,7 +695,7 @@
                 <li><strong>時間記錄：</strong>每段專注與休息結束後會自動記錄時間、任務與實際時長（中途結束的標示「中斷」），保留一年。按凹槽下方「時間記錄」查看，用 ‹ › 切換到過去有記錄的日子；可匯出當天的 CSV（試算表）或 Markdown（筆記），或一次匯出全部記錄的 CSV。</li>
                 <li><strong>秘書：</strong>右上角 💬。打開網頁、休息結束或一陣子沒計時，秘書會建議你現在做什麼，按「▶ 開始」就開始；沒力氣時按「只做 5 分鐘」。做完會鼓勵你，晚上會回顧今天。什麼時段可以來問、語氣、要不要念出來，都在 💬 裡設定。</li>
                 <li><strong>聊天機器人：</strong>照 💬 裡的設定說明建立 Telegram 機器人後，網頁關著也會收到計時結束、提醒和秘書的關心；在 Telegram 打「120 午餐」記帳、「開始 寫報告」開始計時、「結束」結束，網頁打開時會同步。</li>
-                <li><strong>快速記帳：</strong>按計時器下方的「💸 記帳」（或右上角選單），在同一格打「120 午餐」按記下就好，帳戶會用上次選的。每天晚上 9 點會提醒你記帳（⚙ 設定裡可以改時間或關掉）。</li>
+                <li><strong>快速記帳：</strong>按計時器下方的「💸 記帳」（或右上角選單），在同一格打「120 午餐」按記下就好，帳戶會用上次選的。每天晚上 9 點會提醒你記帳（⚙ 設定裡可以改時間或關掉）。不想記帳的話，可以在 ⚙ 設定把「記帳功能」整個關掉，按鈕和提醒都會隱藏，資料保留。</li>
                 <li><strong>沒排任務也能開始：</strong>任務條沒有任務時按開始，會問「現在要做什麼？」，打字或點最近做過的任務就開始；也可以先開始、結束後再選。計時中點計時器下方的任務名稱可以更換。這樣開始的任務只記在時間記錄，不會加進任務條。</li>
                 <li><strong>忘了按結束：</strong>正數計時超過 90 分鐘（⚙ 設定可改）會問你還在做嗎；按結束時可以改成實際結束的時間，記錄就不會多算。</li>
                 <li><strong>快速開啟：</strong>⚙ 設定最下面有「記帳」和「開始專注」的連結，可以加成書籤或手機主畫面捷徑，一點就直接記帳或開始。</li>
@@ -782,7 +788,7 @@
             <span class="cycle-dots" id="cycleDots"></span>
             <span id="pomoCount">今日 0 🍅</span>
             <button class="points-btn" id="pointsBtn" data-action="open-rewards">⭐ 0</button>
-            <button class="points-btn" data-action="open-expense" title="記一筆支出">💸 記帳</button>
+            <button class="points-btn exp-only" data-action="open-expense" title="記一筆支出">💸 記帳</button>
         </div>
 
         <div class="controls">

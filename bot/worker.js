@@ -206,6 +206,8 @@ class Ctx {
 /* ---------- 讀取各份資料（格式和 script.js 的 clean* 一致） ---------- */
 function timerConf(ctx) { return { focus: 1500, short: 300, long: 900, countUp: false, longEvery: 4, autoStart: false, ...(ctx.get('timer') || {}) }; }
 function longEvery(T) { const n = Math.round(Number(T.longEvery)); return n >= 2 && n <= 8 ? n : 4; }
+// 記帳功能：網頁設定的 expOff 為 true＝關閉（同 script.js 的 expenseOn）
+function expenseOn(T) { return T.expOff !== true; }
 function askMinutes(T) { return cleanInt(T.askMin, 0, 600, 90); }
 function botOf(ctx) { const b = ctx.get('bot') || {}; ctx.docs.bot.obj = b; return b; }
 function touchBot(ctx) { ctx.dirty.add('bot'); return botOf(ctx); }
@@ -862,7 +864,7 @@ const HELP = [
     '・開始 寫報告：直接開始做「寫報告」',
     '・暫停／繼續／結束（正數可以「結束 15:30」「結束 20分鐘前」）',
     '・休息：開始休息',
-    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改）',
+    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改；網頁設定關掉記帳時不記）',
     '・任務：看建議和任務庫，點了可以開始或排進任務條',
     '・在看直播：把「看直播」排進任務條（開頭打「在」）',
     '・待辦 買牛奶：加進任務庫的「待辦」類別（開頭打類別名稱）；或傳「加 買牛奶」再選類別',
@@ -1001,7 +1003,7 @@ async function onText(ctx, text) {
         const st = todayStats(ctx);
         const r = rewardsOf(ctx), today = dateKey(ctx.now);
         const ex = r.expenses.filter(x => Number.isFinite(x.at) && dateKey(x.at) === today);
-        const spent = ex.length ? `\n💸 今天記了 ${ex.length} 筆支出，共 ${money(ex.reduce((a, x) => a + (x.amount || 0), 0))}。` : '';
+        const spent = ex.length && expenseOn(timerConf(ctx)) ? `\n💸 今天記了 ${ex.length} 筆支出，共 ${money(ex.reduce((a, x) => a + (x.amount || 0), 0))}。` : '';
         ctx.say((statsText(st) ? `今天：${statsText(st)}` : '今天還沒有專注記錄。') + spent);
         return;
     }
@@ -1034,7 +1036,11 @@ async function onText(ctx, text) {
         return;
     }
     const p = parseExpense(t);
-    if (p) { await ctx.load('bot'); await addExpense(ctx, p); return; }
+    if (p) {
+        await ctx.load('bot', 'timer');
+        if (!expenseOn(timerConf(ctx))) { ctx.say('記帳功能已經關掉了，所以沒有記下這筆。要記帳的話，到網頁的 ⚙ 設定打開「記帳功能」。'); return; }
+        await addExpense(ctx, p); return;
+    }
     ctx.say('我看不太懂 😅 傳「說明」看看可以怎麼跟我說。');
 }
 function startFocusOrResume(ctx) {
@@ -1280,7 +1286,7 @@ async function tick(ctx) {
         ctx.say(`⏰ ${rem.time} ${rem.name}${rem.next ? `，接著${rem.next}` : ''}`, [[['▶ 現在開始', `rs:${rem.id}`], ['排進任務條', `ra:${rem.id}`]]]);
     });
     // 5. 每天記帳提醒（''＝關閉，沒設定＝21:00）
-    const expTime = T.expRemind === '' ? null : (cleanTime(T.expRemind) || '21:00');
+    const expTime = !expenseOn(T) || T.expRemind === '' ? null : (cleanTime(T.expRemind) || '21:00');
     if (expTime && now >= localTime(today, expTime) && !fired.ids.includes('__expense')) {
         fire('__expense');
         await ctx.load('rewards');

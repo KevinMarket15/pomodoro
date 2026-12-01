@@ -1,5 +1,5 @@
 /* 版本編號：每次更新網站都要改（格式：年.月.日.當天第幾次），設定視窗與使用說明的最下面會顯示 */
-const APP_VERSION = '2026.11.27.1';
+const APP_VERSION = '2026.12.2.1';
 
 /* 登入門檻：這台裝置以前登入並確認過權限，就先把登入畫面收起來（離線也能用）；
  * 之後由 sync.js 確認登入狀態，沒登入或沒權限會再蓋回去。 */
@@ -919,6 +919,7 @@ function restoreTimerState() {
     updateStatusNotification();
 }
 restoreTimerState();
+applyExpenseSwitch();
 
 /* --- 3. 資料儲存 --- */
 function saveCategories() {
@@ -2243,6 +2244,8 @@ function renderSettings() {
     document.getElementById('setAutoStart').checked = !!timerSettings.autoStart;
     document.getElementById('setStatusNotify').checked = !!prefs.statusNotify;
     document.getElementById('setBgAudio').checked = !!prefs.bgAudio;
+    document.getElementById('setExpOn').checked = expenseOn();
+    applyExpenseSwitch();
     const et = expRemindTime();
     document.getElementById('setExpRemind').checked = !!et;
     document.getElementById('setExpTime').value = et || '21:00';
@@ -3939,6 +3942,7 @@ function renderQuickExpDate() {
 }
 function openQuickExpense() {
     if (!isUnlocked()) return;
+    if (!expenseOn()) { showToast('記帳功能已關閉，可以在 ⚙ 設定打開', null, null, 5000); return; }
     if (!document.getElementById('quickExpModal').classList.contains('show')) qeDate = null; // 每次打開都從今天開始
     const r = loadRewards();
     const accounts = rewardAccounts(r);
@@ -4015,6 +4019,14 @@ document.getElementById('qeText').addEventListener('keydown', (e) => { if (e.key
 document.getElementById('qeAcc').addEventListener('change', () => { prefs.lastExpAcc = document.getElementById('qeAcc').value; savePrefs(); updateQuickExpPreview(); });
 document.getElementById('qeNoAcc').addEventListener('click', () => { toggleModal(false, 'quickExpModal'); openRewards(); });
 
+/* --- 記帳功能開關：時長設定的 expOff 為 true＝關閉（會同步，機器人也照著做）；沒設定＝開 --- */
+function expenseOn() { return timerSettings.expOff !== true; }
+function applyExpenseSwitch() { document.documentElement.classList.toggle('exp-off', !expenseOn()); }
+document.getElementById('setExpOn').addEventListener('change', (e) => {
+    timerSettings.expOff = !e.target.checked;
+    saveTimerSettings(); renderSettings();
+});
+
 /* --- 每天記帳提醒：設定存在時長設定（會同步），''＝關閉，沒設定過＝預設 21:00 --- */
 function expRemindTime() {
     if (timerSettings.expRemind === '') return null;
@@ -4022,7 +4034,7 @@ function expRemindTime() {
 }
 function checkExpenseReminder(now, today, fired) {
     const time = expRemindTime();
-    if (!time || fired.__expense === today) return;
+    if (!expenseOn() || !time || fired.__expense === today) return;
     if (!rewardAccounts(loadRewards()).length) return; // 沒有在記帳就不提醒
     const at = new Date(`${today}T${time}`).getTime();
     if (now < at) return;
