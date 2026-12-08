@@ -1,5 +1,5 @@
 /* 版本編號：每次更新網站都要改（格式：年.月.日.當天第幾次），設定視窗與使用說明的最下面會顯示 */
-const APP_VERSION = '2026.12.8.1';
+const APP_VERSION = '2026.12.9.1';
 
 /* 登入門檻：這台裝置以前登入並確認過權限，就先把登入畫面收起來（離線也能用）；
  * 之後由 sync.js 確認登入狀態，沒登入或沒權限會再蓋回去。 */
@@ -416,9 +416,11 @@ function startFromPrompt() { if (!isRunning) startTimer(); }
 
 // started = true：已經自動開始下一段，提示列就不用「開始」按鈕
 function announce(msg, started) {
-    playTone('alarm');
-    setTimeout(() => playTone('alarm'), 700);
-    setTimeout(() => playTone('alarm'), 1400);
+    if (!petBridge) { // 在蛞蝓貓桌寵的視窗裡：時間到的提醒音由桌寵響，不要響兩次
+        playTone('alarm');
+        setTimeout(() => playTone('alarm'), 700);
+        setTimeout(() => playTone('alarm'), 1400);
+    }
     showToast(msg, started ? null : '開始', startFromPrompt);
     if (document.hidden || !document.hasFocus()) { startAttention(); notify(msg); }
 }
@@ -805,6 +807,7 @@ function finishPhase() {
     askTaskForLog(untagged);
     secAfterPhase(finished, auto);
     autoDriveSave(false);
+    petPhaseFinished(finished, auto);
 }
 
 window.setTimer = function(minutes) {
@@ -4099,6 +4102,8 @@ function recentTaskNames(limit = 8) {
     return names;
 }
 function openTaskPicker(purpose) {
+    // 從桌寵的對話框按了「選一件事／做別的」：改由桌寵跳出選任務小選單
+    if (purpose === 'start' && petAnswering) { petPost({ type: 'needTask', mini: false }); return; }
     pickPurpose = purpose;
     fillTaskDatalist();
     const forLog = purpose && typeof purpose === 'object';
@@ -4351,6 +4356,7 @@ function showSecBubble(kind, text, actions, opts = {}) {
         box.appendChild(b);
     });
     document.getElementById('secBubble').classList.add('show');
+    petBubbleShown(kind, text, actions);
     if (opts.sound !== false) playTone('alarm');
     secSpeak(text);
     if (opts.notify && (document.hidden || !document.hasFocus())) { startAttention(); notify(text, SEC_TAG); }
@@ -4359,6 +4365,7 @@ function hideSecBubble() {
     secState.kind = null;
     const el = document.getElementById('secBubble');
     if (el) el.classList.remove('show');
+    petBubbleHidden();
 }
 // 「我在休息」或關掉泡泡：過一段時間再問
 function secSnooze() {
@@ -4777,8 +4784,11 @@ window.addEventListener('DOMContentLoaded', () => {
    網頁 → 桌寵：計時狀態、任務清單、完成一顆／換階段的事件（postMessage）。
    桌寵 → 網頁：開始／暫停／繼續、選任務開始、結束／休息、只做 5 分鐘（呼叫上面現有的函式）。
    計時規則只在網頁這一份，桌寵自己不計時。 */
-const petBridge = (window.chrome && window.chrome.webview) || null;
-let petLastSig = '', petLastToday = null, petLastMode = null, petSyncQueued = false;
+// 用 var：上面的函式（泡泡、時間到）會呼叫這一段的函式，不能在宣告前就出錯
+var petBridge = (window.chrome && window.chrome.webview) || null;
+var petLastSig = '', petLastToday = null, petLastMode = null, petSyncQueued = false;
+// 秘書泡泡裡要轉給桌寵問的問題：視窗藏著時網頁上看不到，由桌寵在蛞蝓貓旁邊問
+var petAsk = null, petAskSeq = 0, petAnswering = false;
 function petPost(msg) { try { petBridge.postMessage(msg); } catch (err) {} }
 // 給桌寵「選任務」小選單用的清單：任務條（還沒完成的）、建議、任務庫各類別
 function petTaskLists() {
@@ -4806,8 +4816,62 @@ function petState() {
         countStart: isRunning && countUp ? countStart : 0,
         left: isRunning ? 0 : (countUp ? elapsed : timeLeft),
         task: currentTaskName() || '', mini: !!(session && session.mini),
-        today: getTodayCount(), lists: petTaskLists()
+        today: getTodayCount(), lists: petTaskLists(), asks: petAsks()
     };
+}
+function petQueueSync() {
+    if (!petBridge || petSyncQueued) return;
+    petSyncQueued = true;
+    setTimeout(() => petSync(false), 50);
+}
+// 只轉要使用者回答的：專注結束要不要休息、只做 5 分鐘做滿了、休息結束接下來做什麼
+function petBubbleShown(kind, text, actions) {
+    if (!petBridge) return;
+    const forward = (kind === 'praise' && actions.length > 1) || kind === 'mini' || kind === 'next';
+    petAsk = forward ? { id: ++petAskSeq, kind, text, actions } : null;
+    petQueueSync();
+}
+function petBubbleHidden() {
+    if (!petBridge || !petAsk) return;
+    petAsk = null;
+    petQueueSync();
+}
+// 表情符號在桌寵的小視窗裡顯示不出來，拿掉
+function petPlainText(t) {
+    return String(t || '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '')
+        .replace(/\s*([，。！？、])\s*/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+function petAsks() {
+    let sec = null;
+    // 已經開始休息就不用再問要不要休息；只做 5 分鐘的那段停了也不用再問
+    if (petAsk && !(petAsk.kind === 'praise' && isRunning) && !(petAsk.kind === 'mini' && !isRunning)) {
+        sec = { id: petAsk.id, kind: petAsk.kind, text: petPlainText(petAsk.text),
+                labels: petAsk.actions.map(a => petPlainText(a.label)) };
+    }
+    // 「剛剛這段專注做了什麼？」
+    const logOpen = pickPurpose && typeof pickPurpose === 'object' &&
+        document.getElementById('pickTaskModal').classList.contains('show');
+    return { sec, log: logOpen ? { start: pickPurpose.logStart } : null };
+}
+// 時間到（自然結束）：請桌寵響提醒音。自己按結束的不會走到這裡
+function petPhaseFinished(finished, auto) {
+    if (petBridge) petPost({ type: 'event', kind: 'finished', from: finished, to: mode, auto: !!auto });
+}
+// 桌寵的對話框選了某個選項：和在網頁上按那個按鈕一樣
+function petAnswer(msg) {
+    if (!petAsk || petAsk.id !== Number(msg.id)) return;
+    const action = petAsk.actions[Number(msg.index)];
+    if (!action) return;
+    petAnswering = true;
+    try { action.fn(); } finally { petAnswering = false; }
+}
+// 回答「剛剛這段專注做了什麼？」：task 空白＝不用了
+function petLogTask(msg) {
+    if (!(pickPurpose && typeof pickPurpose === 'object' && pickPurpose.logStart === Number(msg.start))) return;
+    const name = String(msg.task || '').trim();
+    if (name) { choosePickedTask(name); return; }
+    pickPurpose = null;
+    toggleModal(false, 'pickTaskModal');
 }
 function petSync(force) {
     petSyncQueued = false;
@@ -4868,18 +4932,21 @@ function petCommand(msg) {
     else if (msg.cmd === 'start') petStartTask(msg.task, !!msg.mini);
     else if (msg.cmd === 'mini') petMini();
     else if (msg.cmd === 'skip') petSkip();
+    else if (msg.cmd === 'answer') petAnswer(msg);
+    else if (msg.cmd === 'logTask') petLogTask(msg);
     else return;
+    // 已經開始計時了：「開始休息／不休息，繼續」的泡泡不用留著
+    if (isRunning && secState.kind === 'praise') hideSecBubble();
     petSync(true);
-    // 網頁跳出了要使用者回答的視窗（例如問結束時間、剛剛做了什麼）：請桌寵把視窗叫出來
-    if (document.querySelector('.modal-overlay.show')) petPost({ type: 'show', reason: 'modal' });
+    // 網頁跳出了要使用者回答的視窗（例如問結束時間）：請桌寵把視窗叫出來。
+    // 「剛剛做了什麼」由桌寵在蛞蝓貓旁邊問，不用叫出視窗
+    const modals = [...document.querySelectorAll('.modal-overlay.show')]
+        .filter(m => !(m.id === 'pickTaskModal' && pickPurpose && typeof pickPurpose === 'object'));
+    if (modals.length) petPost({ type: 'show', reason: 'modal' });
 }
 if (petBridge) {
     petBridge.addEventListener('message', (e) => { try { petCommand(e.data); } catch (err) { console.error(err); } });
-    window.addEventListener('pomodoro:change', () => {
-        if (petSyncQueued) return;
-        petSyncQueued = true;
-        setTimeout(() => petSync(false), 50);
-    });
+    window.addEventListener('pomodoro:change', petQueueSync);
     window.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => petSync(true), 500);
         setInterval(() => petSync(false), 2000); // 同步從別台裝置帶來的變化也會反映
