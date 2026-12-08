@@ -1,5 +1,5 @@
 /* 版本編號：每次更新網站都要改（格式：年.月.日.當天第幾次），設定視窗與使用說明的最下面會顯示 */
-const APP_VERSION = '2026.12.2.1';
+const APP_VERSION = '2026.12.8.1';
 
 /* 登入門檻：這台裝置以前登入並確認過權限，就先把登入畫面收起來（離線也能用）；
  * 之後由 sync.js 確認登入狀態，沒登入或沒權限會再蓋回去。 */
@@ -4771,3 +4771,117 @@ window.addEventListener('DOMContentLoaded', () => {
     setTimeout(checkNewDay, 2500); // 稍等一下，讓雲端同步先把別台裝置的最新狀態帶進來
     setTimeout(() => autoDriveSave(true), 9000); // 每次開啟也更新一次雲端硬碟的檔案（等同步連上之後）
 });
+
+/* --- 蛞蝓貓桌寵（SlugcatPomodoro）連線 ---
+   只有在桌寵程式的 WebView2 視窗裡（有 window.chrome.webview）才啟用，一般瀏覽器完全不受影響。
+   網頁 → 桌寵：計時狀態、任務清單、完成一顆／換階段的事件（postMessage）。
+   桌寵 → 網頁：開始／暫停／繼續、選任務開始、結束／休息、只做 5 分鐘（呼叫上面現有的函式）。
+   計時規則只在網頁這一份，桌寵自己不計時。 */
+const petBridge = (window.chrome && window.chrome.webview) || null;
+let petLastSig = '', petLastToday = null, petLastMode = null, petSyncQueued = false;
+function petPost(msg) { try { petBridge.postMessage(msg); } catch (err) {} }
+// 給桌寵「選任務」小選單用的清單：任務條（還沒完成的）、建議、任務庫各類別
+function petTaskLists() {
+    const strip = [];
+    document.querySelectorAll('#scheduleSlot .task-card:not(.drop-placeholder):not(.done) .task-name').forEach(e => {
+        const n = e.innerText.trim();
+        if (n && !strip.includes(n)) strip.push(n);
+    });
+    // 建議＝今天的固定任務＋最近做過的（任務庫另外列，不重複放）
+    const suggest = [];
+    const addSuggest = n => { if (n && !strip.includes(n) && !suggest.includes(n)) suggest.push(n); };
+    try { dueRepeats().forEach(t => addSuggest(t.name)); } catch (err) {}
+    loadLogs().filter(l => l.mode === 'focus' && l.task).sort((x, y) => y.start - x.start).forEach(l => addSuggest(l.task));
+    const categories = cleanCategories(readStoredJSON(STORAGE_KEY_CATS) || [])
+        .map(c => ({ title: c.title, tasks: c.tasks.slice(0, 40) })).filter(c => c.tasks.length);
+    return { strip: strip.slice(0, 15), suggest: suggest.slice(0, 10), categories };
+}
+// 計時中只傳「幾點結束／幾點開始」，不傳每秒變動的數字，狀態沒變就不重送
+function petState() {
+    const countUp = isCountUp();
+    return {
+        type: 'state', version: APP_VERSION, unlocked: isUnlocked(),
+        mode, label: modeLabel(), countUp, running: isRunning, active: !!session,
+        endTime: isRunning && !countUp ? endTime : 0,
+        countStart: isRunning && countUp ? countStart : 0,
+        left: isRunning ? 0 : (countUp ? elapsed : timeLeft),
+        task: currentTaskName() || '', mini: !!(session && session.mini),
+        today: getTodayCount(), lists: petTaskLists()
+    };
+}
+function petSync(force) {
+    petSyncQueued = false;
+    let st;
+    try { st = petState(); } catch (err) { return; } // 網頁還沒準備好
+    if (petLastToday !== null && st.today > petLastToday) petPost({ type: 'event', kind: 'tomato', today: st.today });
+    if (petLastMode !== null && st.mode !== petLastMode) petPost({ type: 'event', kind: 'phase', from: petLastMode, to: st.mode });
+    petLastToday = st.today; petLastMode = st.mode;
+    const sig = JSON.stringify(st);
+    if (!force && sig === petLastSig) return;
+    petLastSig = sig;
+    petPost(st);
+}
+function petToggle() {
+    if (isRunning) { stopTimer(); setStartBtn('resume'); updateDisplay(); saveTimerState(); return; }
+    // 和按「開始」一樣：沒有任務可做時先選任務（由桌寵跳出選任務小選單）
+    if (!session && mode === 'focus' && !getCurrentTask()) { petPost({ type: 'needTask', mini: false }); return; }
+    startTimer();
+}
+// 選了任務就開始專注；正在專注就換成這個任務（同點目前任務更換）；休息中就結束休息改開始專注
+function petStartTask(name, mini) {
+    name = cleanText(String(name || '').trim(), 100);
+    if (session && session.mode === 'focus') {
+        session.task = name;
+        const card = name ? cardNamed(name) : null;
+        session.cardId = card ? card.dataset.id : null;
+        if (mini && !session.miniAsked) session.mini = true;
+        if (isRunning) { saveTimerState(); updateCurrentTask(); } else startTimer();
+        return;
+    }
+    hideSecBubble();
+    if (session || mode !== 'focus') switchMode('focus');
+    startTimer({ task: name });
+    if (mini && session) { session.mini = true; saveTimerState(); }
+}
+// 只做 5 分鐘（同秘書的 session.mini）：用目前的任務；沒有任務就先選
+function petMini() {
+    if (session && session.mode === 'focus') { petStartTask(session.task, true); return; }
+    const task = getCurrentTask();
+    if (!task) { petPost({ type: 'needTask', mini: true }); return; }
+    petStartTask(task, true);
+}
+// 結束／休息：和按「跳過／結束」一樣的規則；從專注結束時直接開始休息
+function petSkip() {
+    const wasFocus = mode === 'focus';
+    if (isCountUp() && needEndTimeAsk()) { openEndTime(); return; } // 計時很久了：先問實際是幾點結束的
+    if (!isCountUp()) advancePhase(false); else finishCountUp();
+    if (wasFocus && mode !== 'focus' && !isRunning) {
+        if (secState.kind === 'praise') hideSecBubble(); // 泡泡上的「開始休息」已經不需要了
+        startTimer();
+    }
+}
+function petCommand(msg) {
+    if (!msg || typeof msg.cmd !== 'string') return;
+    if (msg.cmd === 'state') { petSync(true); return; }
+    if (!isUnlocked()) { petPost({ type: 'show', reason: 'login' }); return; } // 還沒登入：請桌寵把視窗叫出來
+    if (msg.cmd === 'toggle') petToggle();
+    else if (msg.cmd === 'start') petStartTask(msg.task, !!msg.mini);
+    else if (msg.cmd === 'mini') petMini();
+    else if (msg.cmd === 'skip') petSkip();
+    else return;
+    petSync(true);
+    // 網頁跳出了要使用者回答的視窗（例如問結束時間、剛剛做了什麼）：請桌寵把視窗叫出來
+    if (document.querySelector('.modal-overlay.show')) petPost({ type: 'show', reason: 'modal' });
+}
+if (petBridge) {
+    petBridge.addEventListener('message', (e) => { try { petCommand(e.data); } catch (err) { console.error(err); } });
+    window.addEventListener('pomodoro:change', () => {
+        if (petSyncQueued) return;
+        petSyncQueued = true;
+        setTimeout(() => petSync(false), 50);
+    });
+    window.addEventListener('DOMContentLoaded', () => {
+        setTimeout(() => petSync(true), 500);
+        setInterval(() => petSync(false), 2000); // 同步從別台裝置帶來的變化也會反映
+    });
+}
