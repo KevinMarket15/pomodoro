@@ -13,6 +13,7 @@
  *   TELEGRAM_TOKEN  BotFather 給的權杖
  *   FIREBASE_SA     Firebase 服務帳戶金鑰（整份 JSON）
  *   FIREBASE_UID    你的帳號編號（網頁「秘書」設定裡可以複製）
+ *   AI_HOOK_TOKEN   可省略：Claude Code 的「等 AI 提醒」用的密碼（和這台電腦 ~/.claude/ai-wait.json 裡的 token 一樣）
  *   TIMEZONE        可省略，預設 Asia/Taipei
  * 定時檢查：Cron Trigger 每分鐘一次（wrangler.toml）。
  *
@@ -587,6 +588,67 @@ function statsText(st) {
     return p.length ? p.join('、') + '。' : '';
 }
 
+/* ---------- 等 AI：Claude Code 的 hook 通知（POST /ai） ----------
+ * 使用者把工作交給 Claude 後，等待的空檔容易去滑手機，又沒有東西叫他回來。
+ * hook 在「送出指令」（submit）、「Claude 做完」（done）、「Claude 在等你回答或允許」（ask）時通知這裡。
+ * 只在蕃茄鐘專注中提醒；做完提醒後 3 分鐘還沒送下一個指令，再提醒一次（tick 檢查）。
+ * 記在 bot.ai：s＝各對話 {sub 送出時間, done 做完時間, f 做完時是否專注中, at 再提醒的時間, title}；
+ * log＝專注中每一次 {sub, done, back 回來（送下一個指令）的時間}，保留 30 天。 */
+const AI_MIN_WAIT_MS = 45 * 1000; // 等不到 45 秒多半還看著畫面，不用叫
+const AI_AGAIN_MS = 3 * 60000;
+const AI_KEEP_MS = 30 * DAY_MS;
+function focusRunning(ctx) { const s = stateOf(ctx); return !!(s.isRunning && s.session && s.session.mode === 'focus'); }
+function aiOf(ctx) {
+    const b = touchBot(ctx);
+    if (!b.ai || typeof b.ai !== 'object') b.ai = {};
+    if (!b.ai.s || typeof b.ai.s !== 'object') b.ai.s = {};
+    if (!Array.isArray(b.ai.log)) b.ai.log = [];
+    return b.ai;
+}
+function aiEvent(ctx, ev, sid, title) {
+    const ai = aiOf(ctx), now = ctx.now;
+    Object.keys(ai.s).forEach(k => { const e = ai.s[k]; if (!e || now - Math.max(e.sub || 0, e.done || 0) > DAY_MS) delete ai.s[k]; });
+    ai.log = ai.log.filter(x => x && now - x.sub < AI_KEEP_MS);
+    const e = ai.s[sid] || {};
+    if (ev === 'submit') {
+        if (e.sub && e.done && e.f) ai.log.push({ sub: e.sub, done: e.done, back: now });
+        ai.s[sid] = { sub: now, title };
+        return;
+    }
+    const f = focusRunning(ctx);
+    ai.s[sid] = { ...e, title: title || e.title, done: now, f, at: 0 };
+    if (!f || (e.sub && now - e.sub < AI_MIN_WAIT_MS)) return;
+    const where = title ? `（${title}）` : '';
+    if (ev === 'ask') ctx.say(`❓ Claude 在等你回答或允許${where}，回來看看吧`);
+    else {
+        ai.s[sid].at = now + AI_AGAIN_MS; // 「在等你允許」按了之後不會有新的送出，所以只有做完才再提醒
+        ctx.say(`✅ Claude 做好了${where}${e.sub ? `，做了 ${durationText((now - e.sub) / 1000)}` : ''}。回來看看吧！`);
+    }
+}
+// tick 呼叫：做完提醒後還沒回來的，再提醒一次（還在專注中才提醒）
+function aiAgain(ctx) {
+    const bot = botOf(ctx);
+    if (!bot.ai || !bot.ai.s) return false;
+    let spoke = false;
+    Object.keys(bot.ai.s).forEach(k => {
+        const e = bot.ai.s[k];
+        if (!e || !e.at || ctx.now < e.at) return;
+        aiOf(ctx).s[k].at = 0;
+        if (!focusRunning(ctx)) return;
+        ctx.say(`⏰ Claude 已經做好 ${durationText((ctx.now - e.done) / 1000)}了${e.title ? `（${e.title}）` : ''}，還沒回來看喔。`);
+        spoke = true;
+    });
+    return spoke;
+}
+// 「今天」的等 AI 統計
+function aiStatsText(ctx) {
+    const bot = botOf(ctx), today = dateKey(ctx.now);
+    const list = bot.ai && Array.isArray(bot.ai.log) ? bot.ai.log.filter(x => x && dateKey(x.sub) === today) : [];
+    if (!list.length) return '';
+    const avg = f => durationText(Math.round(list.reduce((a, x) => a + f(x), 0) / list.length / 1000));
+    return `\n⏳ 專注中等 Claude ${list.length} 次，平均做 ${avg(x => x.done - x.sub)}，做完平均 ${avg(x => x.back - x.done)}後才回來。`;
+}
+
 /* ---------- 查記錄（時間記錄、完成的任務、支出；和網頁一樣保留一年） ---------- */
 const DOW_ZH = ['日', '一', '二', '三', '四', '五', '六'];
 function md(date) { const [, m, d] = date.split('-').map(Number); return `${m}/${d}（${DOW_ZH[dowOf(date)]}）`; }
@@ -1004,7 +1066,7 @@ async function onText(ctx, text) {
         const r = rewardsOf(ctx), today = dateKey(ctx.now);
         const ex = r.expenses.filter(x => Number.isFinite(x.at) && dateKey(x.at) === today);
         const spent = ex.length && expenseOn(timerConf(ctx)) ? `\n💸 今天記了 ${ex.length} 筆支出，共 ${money(ex.reduce((a, x) => a + (x.amount || 0), 0))}。` : '';
-        ctx.say((statsText(st) ? `今天：${statsText(st)}` : '今天還沒有專注記錄。') + spent);
+        ctx.say((statsText(st) ? `今天：${statsText(st)}` : '今天還沒有專注記錄。') + spent + aiStatsText(ctx));
         return;
     }
     if ((m = t.match(/^(?:記錄|紀錄|log)(?:\s+|$)(.*)$/is))) {
@@ -1297,6 +1359,8 @@ async function tick(ctx) {
             ctx.say(`${n ? `💸 今天記了 ${n} 筆支出，還有漏記的嗎？` : '💸 今天有花錢嗎？記一下吧'}\n直接傳「金額 用途」給我就能記，例如：120 午餐`);
         }
     }
+    // 5b. 等 AI：Claude 做好了還沒回來看，再提醒一次
+    if (send && aiAgain(ctx)) spoke = true;
     trackRest(ctx);
     if (!c.on || !send) return;
     // 6. 晚上的回顧
@@ -1410,6 +1474,27 @@ async function onTelegram(env, update) {
     if (target) await sendAll(env, target, ctx.out);
 }
 
+// Claude Code 的 hook 呼叫（見 ai-wait.ps1）：Authorization: Bearer AI_HOOK_TOKEN；內容 {event:'submit'|'done'|'ask', session, title}
+async function onAiHook(env, request) {
+    const want = String(env.AI_HOOK_TOKEN || '').trim();
+    if (!want || request.headers.get('Authorization') !== `Bearer ${want}`) return new Response('forbidden', { status: 403 });
+    const body = await request.json().catch(() => null);
+    const ev = body && body.event, sid = body && String(body.session || '').slice(0, 80);
+    if (!['submit', 'done', 'ask'].includes(ev) || !sid) return new Response('bad request', { status: 400 });
+    const title = clip(String(body.title || ''), 30);
+    let chat = null;
+    const ctx = await run(env, async (ctx) => {
+        await ctx.load('state', 'timer', 'bot');
+        const b = botOf(ctx);
+        chat = b.tg && b.tg.chat;
+        if (!chat) return;
+        aiEvent(ctx, ev, sid, title);
+    });
+    const send = ['telegram', 'both'].includes(secConf(timerConf(ctx)).bot);
+    if (chat && send && ctx.out.length) await sendAll(env, chat, ctx.out);
+    return Response.json({ ok: true, focus: focusRunning(ctx) });
+}
+
 async function setupPage(env, origin) {
     const rows = [];
     const ok = (good, text) => rows.push(`<li class="${good ? 'ok' : 'bad'}">${good ? '✅' : '❌'} ${text}</li>`);
@@ -1436,6 +1521,7 @@ async function setupPage(env, origin) {
                 { command: 'pause', description: '暫停' }, { command: 'stop', description: '結束' },
                 { command: 'tasks', description: '建議和任務庫' }, { command: 'today', description: '今天的成績' }, { command: 'help', description: '說明' }
             ] });
+            ok(!!env.AI_HOOK_TOKEN, env.AI_HOOK_TOKEN ? '已設定「等 AI 提醒」的密碼' : '（可不設）還沒設定 AI_HOOK_TOKEN：Claude Code 的「等 AI 提醒」才需要');
             ok(linked, linked ? '已經連結你的 Telegram' : `還沒連結：打開 <a href="https://t.me/${botName}">t.me/${botName}</a>，按「開始」或傳 /start`);
         }
     }
@@ -1462,6 +1548,7 @@ export default {
             }
             return new Response('ok');
         }
+        if (request.method === 'POST' && url.pathname === '/ai') return onAiHook(env, request);
         if (request.method === 'GET' && url.pathname === '/') return setupPage(env, url.origin);
         return new Response('not found', { status: 404 });
     },
@@ -1474,4 +1561,4 @@ export default {
 };
 
 // 給本機測試用
-export const _test = { parseExpense, localTime, dateKey, parts, secConf, Ctx, Store, onTelegram, tick, run };
+export const _test = { aiEvent, aiAgain, aiStatsText, parseExpense, localTime, dateKey, parts, secConf, Ctx, Store, onTelegram, tick, run };

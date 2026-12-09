@@ -110,6 +110,22 @@ Get-Content "$HOME\Downloads\pomodoro-2cd61-firebase-adminsdk-xxxxx.json" -Raw |
 
 ---
 
+## （可選）等 AI 提醒
+
+把工作交給 Claude Code 之後，如果正在專注，Claude 做好時機器人會傳「✅ Claude 做好了，回來看看吧」；3 分鐘後你還沒送下一個指令，會再提醒一次。Claude 停下來問你問題或等你按允許時也會提醒。蛞蝓貓桌寵開著的話，牠也會在頭上說一樣的話並響提醒音。傳「今天」會看到今天等了 Claude 幾次、平均多久才回來。
+
+需要兩樣東西（這台電腦已經設定好）：
+- `%USERPROFILE%\.claude\hooks\ai-wait.ps1`（這個資料夾的 `ai-wait.ps1` 是備份），並在 `%USERPROFILE%\.claude\settings.json` 的 `hooks` 掛上它
+- `%USERPROFILE%\.claude\ai-wait.json`：機器人網址和一組密碼（token）。這是密碼，不要放進專案資料夾
+
+把同一組密碼設定到機器人（在 `bot` 資料夾執行，會直接從上面那個檔案讀，不用自己複製）：
+
+```powershell
+(Get-Content "$env:USERPROFILE\.claude\ai-wait.json" -Raw | ConvertFrom-Json).token | npx.cmd wrangler secret put AI_HOOK_TOKEN
+```
+
+---
+
 ## 常見問題
 
 **網頁開著的時候，會收到兩次提醒嗎？**
