@@ -641,4 +641,4 @@ body[data-mode="long"] { --accent-color: var(--long-color); }
 .setting-note a { color: inherit; text-decoration: underline; }
 
 /* --- 記帳功能關掉時隱藏記帳的入口 --- */
-.exp-off .exp-only { display: none !important; }
+.exp-off .exp-only, .rw-off .rw-only { display: none !important; }

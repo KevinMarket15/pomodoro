@@ -207,8 +207,9 @@ class Ctx {
 /* ---------- 讀取各份資料（格式和 script.js 的 clean* 一致） ---------- */
 function timerConf(ctx) { return { focus: 1500, short: 300, long: 900, countUp: false, longEvery: 4, autoStart: false, ...(ctx.get('timer') || {}) }; }
 function longEvery(T) { const n = Math.round(Number(T.longEvery)); return n >= 2 && n <= 8 ? n : 4; }
-// 帳戶與記帳：網頁設定的 accOn 為 true＝開，沒設定＝關（同 script.js 的 expenseOn）
-function expenseOn(T) { return T.accOn === true; }
+// 記帳功能：網頁設定的 expOff 為 true＝關閉；獎勵功能：rewardOn 為 true＝開，沒設定＝關（同 script.js）
+function expenseOn(T) { return T.expOff !== true; }
+function rewardsOn(T) { return T.rewardOn === true; }
 function askMinutes(T) { return cleanInt(T.askMin, 0, 600, 90); }
 function botOf(ctx) { const b = ctx.get('bot') || {}; ctx.docs.bot.obj = b; return b; }
 function touchBot(ctx) { ctx.dirty.add('bot'); return botOf(ctx); }
@@ -900,19 +901,22 @@ function grantBaseSalaries(ctx, r) {
 }
 function expenseReply(ctx, r, x) {
     const accounts = accountsOf(r), acc = accounts.find(a => a.id === x.acc) || { id: x.acc, name: '帳戶' };
-    const left = accountBalance(ctx, r, acc.id);
+    const left = rewardsOn(timerConf(ctx)) ? accountBalance(ctx, r, acc.id) : null; // 獎勵關閉時餘額沒有意義，不顯示
     const rows = [];
     const others = accounts.filter(a => a.id !== acc.id).map(a => [`改記到「${clip(a.name, 8)}」`, `ea:${x.id}:${accounts.indexOf(a)}`]);
     for (let i = 0; i < others.length; i += 2) rows.push(others.slice(i, i + 2));
     rows.push([['取消這筆', `ex:${x.id}`]]);
-    ctx.say(`已記下：${x.name} ${money(x.amount)}，「${acc.name}」${left < 0 ? `透支 ${money(-left)}` : `剩 ${money(left)}`}`, rows);
+    ctx.say(`已記下：${x.name} ${money(x.amount)}` + (left !== null ? `，「${acc.name}」${left < 0 ? `透支 ${money(-left)}` : `剩 ${money(left)}`}` : accounts.length > 1 ? `（${acc.name}）` : ''), rows);
 }
 async function addExpense(ctx, p) {
-    await ctx.load('rewards');
-    const r = rewardsOf(ctx), accounts = accountsOf(r), bot = touchBot(ctx);
+    await ctx.load('rewards', 'timer');
+    const r = rewardsOf(ctx), bot = touchBot(ctx), withRewards = rewardsOn(timerConf(ctx));
+    // 獎勵關閉時不用先設定帳戶：第一次記帳自動建一個（和網頁的 defaultExpAccount 一樣）
+    if (!withRewards && !accountsOf(r).length) r.accounts = [{ id: 'cash', name: '日常', budget: 0, rate: 1, base: 0 }];
+    const accounts = accountsOf(r);
     if (!accounts.length) { ctx.say('還沒有帳戶。先到網頁的「⭐ 獎勵」設定帳戶，之後就能在這裡記帳。'); return; }
     const acc = accounts.find(a => a.id === bot.lastExpAcc) || accounts[0];
-    grantBaseSalaries(ctx, r);
+    if (withRewards) grantBaseSalaries(ctx, r);
     const x = { id: newItemId(), at: ctx.now, acc: acc.id, name: p.name, amount: p.amount };
     r.expenses.push(x);
     ctx.set('rewards', r);
@@ -926,7 +930,7 @@ const HELP = [
     '・開始 寫報告：直接開始做「寫報告」',
     '・暫停／繼續／結束（正數可以「結束 15:30」「結束 20分鐘前」）',
     '・休息：開始休息',
-    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改；要先在網頁 ⚙ 設定打開「帳戶與記帳」）',
+    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改；網頁設定關掉記帳時不記）',
     '・任務：看建議和任務庫，點了可以開始或排進任務條',
     '・在看直播：把「看直播」排進任務條（開頭打「在」）',
     '・待辦 買牛奶：加進任務庫的「待辦」類別（開頭打類別名稱）；或傳「加 買牛奶」再選類別',
@@ -1100,7 +1104,7 @@ async function onText(ctx, text) {
     const p = parseExpense(t);
     if (p) {
         await ctx.load('bot', 'timer');
-        if (!expenseOn(timerConf(ctx))) { ctx.say('記帳功能是關著的，所以沒有記下這筆。要記帳的話，到網頁的 ⚙ 設定打開「帳戶與記帳」。'); return; }
+        if (!expenseOn(timerConf(ctx))) { ctx.say('記帳功能已經關掉了，所以沒有記下這筆。要記帳的話，到網頁的 ⚙ 設定打開「記帳功能」。'); return; }
         await addExpense(ctx, p); return;
     }
     ctx.say('我看不太懂 😅 傳「說明」看看可以怎麼跟我說。');
@@ -1232,7 +1236,7 @@ async function onButton(ctx, data) {
         if (cmd === 'lg') await showDay(ctx, a); else await showWeek(ctx, weekStart(a));
     }
     else if (cmd === 'ea' || cmd === 'ex') {
-        await ctx.load('rewards');
+        await ctx.load('rewards', 'timer');
         const r = rewardsOf(ctx), x = r.expenses.find(e => e.id === a);
         if (!x) { ctx.say('找不到這筆支出了（可能已經在網頁上刪除）。'); return; }
         if (cmd === 'ex') {

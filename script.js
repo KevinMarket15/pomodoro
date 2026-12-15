@@ -1,5 +1,5 @@
 /* 版本編號：每次更新網站都要改（格式：年.月.日.當天第幾次），設定視窗與使用說明的最下面會顯示 */
-const APP_VERSION = '2026.12.15.2';
+const APP_VERSION = '2026.12.15.3';
 
 /* 登入門檻：這台裝置以前登入並確認過權限，就先把登入畫面收起來（離線也能用）；
  * 之後由 sync.js 確認登入狀態，沒登入或沒權限會再蓋回去。 */
@@ -248,7 +248,7 @@ function applyBackupTimer(t) {
     ['focus', 'short', 'long'].forEach(k => { const n = cleanInt(t[k], 1, 24 * 3600, null); if (n !== null) out[k] = n; });
     const every = cleanInt(t.longEvery, 2, 8, null); if (every !== null) out.longEvery = every;
     const ask = cleanInt(t.askMin, 0, 600, null); if (ask !== null) out.askMin = ask;
-    ['autoStart', 'expOff', 'accOn'].forEach(k => { if (typeof t[k] === 'boolean') out[k] = t[k]; });
+    ['autoStart', 'expOff', 'rewardOn'].forEach(k => { if (typeof t[k] === 'boolean') out[k] = t[k]; });
     if (t.expRemind === '' || cleanTime(t.expRemind)) out.expRemind = t.expRemind;
     if (t.secretary && typeof t.secretary === 'object' && !Array.isArray(t.secretary)) out.secretary = t.secretary;
     Object.assign(timerSettings, out);
@@ -2288,6 +2288,7 @@ function renderSettings() {
     document.getElementById('setStatusNotify').checked = !!prefs.statusNotify;
     document.getElementById('setBgAudio').checked = !!prefs.bgAudio;
     document.getElementById('setExpOn').checked = expenseOn();
+    document.getElementById('setRewardOn').checked = rewardsOn();
     applyExpenseSwitch();
     const et = expRemindTime();
     document.getElementById('setExpRemind').checked = !!et;
@@ -2911,6 +2912,7 @@ function updateRewardBadge() {
 
 // 剛完成蕃茄時的提示文字（例如「+20 ⭐」，升級時加上新等級）。before：完成前的 rewardSummary()
 function rewardGainText(before) {
+    if (!rewardsOn()) return '';
     const after = rewardSummary();
     const gained = after.earned - before.earned;
     if (gained <= 0) return '';
@@ -2993,15 +2995,14 @@ function renderRewards() {
         hist.appendChild(rewardEl('div', 'rw-day', `${shortDate(d)}（${weekdayText(d)}）賺到 ${day.e} 點`
             + (day.s ? `，兌換 ${day.s} 點` : '') + (day.ds ? `，存入帳戶 ${day.ds} 點` : '')));
         const name = id => { const a = rewardAccounts(r).find(x => x.id === id); return a ? a.name : '已刪除的帳戶'; };
-        // money：只和錢有關的項目，帳戶功能關閉時不列（存入會用掉星星，所以照列）
         const entries = [
             ...r.redeems.map(x => ({ at: x.at, text: x.name, val: `−${x.cost} ⭐`, title: '取消這次兌換（退回點數）', undo: () => cancelRewardEntry('redeems', x.id) })),
             ...r.deposits.map(x => ({ at: x.at, text: `存入「${name(x.acc)}」`, val: `−${x.stars} ⭐ → ${money(x.amount)}`, title: '取消這次存入（退回星星）', undo: () => cancelRewardEntry('deposits', x.id) })),
-            ...r.grants.map(x => ({ at: x.at, text: `「${name(x.acc)}」本月底薪`, val: `+${money(x.amount)}`, money: true })),
-            ...r.expenses.map(x => ({ at: x.at, text: `${name(x.acc)}：${x.name || '支出'}`, val: `−${money(x.amount)}`, title: '刪除這筆支出', undo: () => cancelRewardEntry('expenses', x.id), money: true })),
-            ...r.transfers.map(x => ({ at: x.at, text: `轉帳 ${name(x.from)} → ${name(x.to)}`, val: money(x.amount), title: '取消這次轉帳', undo: () => cancelRewardEntry('transfers', x.id), money: true }))
+            ...r.grants.map(x => ({ at: x.at, text: `「${name(x.acc)}」本月底薪`, val: `+${money(x.amount)}` })),
+            ...r.expenses.map(x => ({ at: x.at, text: `${name(x.acc)}：${x.name || '支出'}`, val: `−${money(x.amount)}`, title: '刪除這筆支出', undo: () => cancelRewardEntry('expenses', x.id) })),
+            ...r.transfers.map(x => ({ at: x.at, text: `轉帳 ${name(x.from)} → ${name(x.to)}`, val: money(x.amount), title: '取消這次轉帳', undo: () => cancelRewardEntry('transfers', x.id) }))
         ];
-        entries.filter(x => dateKey(x.at) === d && (expenseOn() || !x.money)).sort((a, b) => b.at - a.at).forEach(x => {
+        entries.filter(x => dateKey(x.at) === d).sort((a, b) => b.at - a.at).forEach(x => {
             const row = rewardRow('rw-item rw-redeem');
             row.appendChild(rewardEl('span', 'rw-item-name', `${clockText(x.at)} ${x.text}`));
             row.appendChild(rewardEl('span', 'rw-item-cost', x.val));
@@ -3090,7 +3091,7 @@ function transferable(st) { return Math.max(0, st.balance - Math.max(0, st.month
 
 // 每月底薪：每個月第一次打開時發放（編號含月份，兩台裝置各自發也只會算一次）
 function grantBaseSalaries() {
-    if (!expenseOn()) return; // 帳戶功能關閉時不發
+    if (!rewardsOn()) return; // 獎勵關閉時不發
     const r = loadRewards();
     const month = thisMonth();
     let changed = false;
@@ -3482,10 +3483,9 @@ function rewardExportData(from, to) {
         row(x.at, dateKey(x.at), '存入', accName(x.acc), '星星存入帳戶', -x.stars, x.amount);
         sum.depositStars += x.stars; accSum(x.acc).dep += x.amount;
     });
-    const on = expenseOn(); // 帳戶功能關閉時，匯出只留和星星有關的
-    if (on) r.grants.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '底薪', accName(x.acc), '每月底薪', '', x.amount); accSum(x.acc).base += x.amount; });
-    if (on) r.expenses.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '支出', accName(x.acc), x.name || '支出', '', -x.amount); accSum(x.acc).exp += x.amount; });
-    if (on) r.transfers.filter(x => inRange(x.at)).forEach(x => {
+    r.grants.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '底薪', accName(x.acc), '每月底薪', '', x.amount); accSum(x.acc).base += x.amount; });
+    r.expenses.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '支出', accName(x.acc), x.name || '支出', '', -x.amount); accSum(x.acc).exp += x.amount; });
+    r.transfers.filter(x => inRange(x.at)).forEach(x => {
         row(x.at, dateKey(x.at), '轉帳', `${accName(x.from)} → ${accName(x.to)}`, '帳戶之間轉帳', '', x.amount);
         accSum(x.from).tout += x.amount; accSum(x.to).tin += x.amount;
     });
@@ -3498,8 +3498,8 @@ function rewardExportData(from, to) {
         a.dep += v[0]; a.base += v[1]; a.exp += v[2]; a.tin += v[3]; a.tout += v[4];
         sum.depositStars += v[5];
     }));
-    const lines = [`賺到 ${sum.e} 顆星，兌換 ${sum.redeem} 顆` + (on || sum.depositStars ? `，存入帳戶 ${sum.depositStars} 顆` : '')];
-    if (on) Object.entries(sum.acc).forEach(([id, a]) => {
+    const lines = [`賺到 ${sum.e} 顆星，兌換 ${sum.redeem} 顆，存入帳戶 ${sum.depositStars} 顆`];
+    Object.entries(sum.acc).forEach(([id, a]) => {
         const parts = [];
         if (a.dep) parts.push(`存入 ${money(a.dep)}`);
         if (a.base) parts.push(`底薪 ${money(a.base)}`);
@@ -3566,7 +3566,7 @@ document.getElementById('exMd').addEventListener('click', () => doExport('md'));
 document.getElementById('exCopy').addEventListener('click', () => doExport('copy'));
 document.getElementById('exDetails').addEventListener('toggle', (e) => { if (e.target.open) { exUnit = 'day'; exAnchor = todayKey(); renderExport(); } });
 
-function openRewards() { settleRewards(); grantBaseSalaries(); fundMsg(''); renderRewards(); toggleModal(true, 'rewardModal'); }
+function openRewards() { if (!rewardsOn()) return; settleRewards(); grantBaseSalaries(); fundMsg(''); renderRewards(); toggleModal(true, 'rewardModal'); }
 
 // 兩台裝置都改過獎勵資料時的合併：商店與兌換逐項合併，點數設定逐類別，已結算的日子取比較大的數字
 function mergeRewards(baseStr, localStr, remoteStr) {
@@ -3862,7 +3862,7 @@ function updateManualNote() {
     if (!(min > 0)) { note.textContent = ''; return; }
     const n = manualPomodoros(Math.round(min * 60));
     const per = Math.round(Math.max(MIN_POMODORO_SEC, timerSettings.focus) / 60);
-    note.textContent = n ? `算 ${n} 顆蕃茄（每滿 ${per} 分鐘一顆），獎勵點數照算` : `不滿 ${per} 分鐘：只記時間，不算蕃茄和點數`;
+    note.textContent = n ? `算 ${n} 顆蕃茄（每滿 ${per} 分鐘一顆）${rewardsOn() ? '，獎勵點數照算' : ''}` : `不滿 ${per} 分鐘：只記時間，不算蕃茄${rewardsOn() ? '和點數' : ''}`;
 }
 function saveManualLog() {
     const msg = document.getElementById('mlMsg');
@@ -3943,8 +3943,11 @@ function parseExpense(text) {
         .replace(/NT\$|\$|元|塊/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
     return { amount, name: name || '支出' };
 }
+// 獎勵關閉時不用先設定帳戶：第一次記帳自動建一個（編號固定，網頁和機器人各自建也是同一個）
+function defaultExpAccount() { return { id: 'cash', name: '日常', budget: 0, rate: 1, base: 0 }; }
 function quickExpAccount(r) {
     const accounts = rewardAccounts(r);
+    if (!accounts.length && !rewardsOn()) return defaultExpAccount();
     return accById(r, document.getElementById('qeAcc').value) || accById(r, prefs.lastExpAcc) || accounts[0] || null;
 }
 // 記帳框能切到的最早日期：錢的明細保留一年，更早的月份已經結算，不能再補
@@ -3988,11 +3991,12 @@ function renderQuickExpDate() {
 }
 function openQuickExpense() {
     if (!isUnlocked()) return;
-    if (!expenseOn()) { showToast('記帳功能已關閉，可以在 ⚙ 設定打開「帳戶與記帳」', null, null, 5000); return; }
+    if (!expenseOn()) { showToast('記帳功能已關閉，可以在 ⚙ 設定打開', null, null, 5000); return; }
     if (!document.getElementById('quickExpModal').classList.contains('show')) qeDate = null; // 每次打開都從今天開始
     const r = loadRewards();
     const accounts = rewardAccounts(r);
-    const hasAcc = accounts.length > 0;
+    const hasAcc = accounts.length > 0 || !rewardsOn();
+    document.getElementById('qeAccRow').style.display = rewardsOn() || accounts.length > 1 ? '' : 'none';
     document.getElementById('qeForm').style.display = hasAcc ? '' : 'none';
     document.getElementById('qeNoAcc').style.display = hasAcc ? 'none' : '';
     const sel = document.getElementById('qeAcc');
@@ -4012,7 +4016,7 @@ function openQuickExpense() {
 function updateQuickExpPreview() {
     const p = parseExpense(document.getElementById('qeText').value);
     const acc = quickExpAccount(loadRewards());
-    document.getElementById('qePreview').textContent = p && acc ? `→ ${p.name} ${money(p.amount)}（從「${acc.name}」）` : '';
+    document.getElementById('qePreview').textContent = p && acc ? `→ ${p.name} ${money(p.amount)}${rewardsOn() || rewardAccounts(loadRewards()).length > 1 ? `（從「${acc.name}」）` : ''}` : '';
 }
 function saveQuickExpense() {
     const input = document.getElementById('qeText'), msg = document.getElementById('qeMsg');
@@ -4022,14 +4026,15 @@ function saveQuickExpense() {
     const acc = quickExpAccount(r);
     if (!acc) return;
     const date = qeViewDate();
+    if (!accById(r, acc.id)) r.accounts = [...rewardAccounts(r), acc];
     r.expenses.push({ id: newItemId(), at: qeEntryTime(), acc: acc.id, name: p.name, amount: p.amount });
     saveRewards(r);
     prefs.lastExpAcc = acc.id; savePrefs();
     playTone('click');
-    const left = accountStats(r)[acc.id].balance;
+    const left = rewardsOn() ? accountStats(r)[acc.id].balance : null; // 獎勵關閉時沒有底薪和存入，餘額沒有意義，不顯示
     msg.classList.toggle('bad', left < 0);
     const when = date === todayKey() ? '' : `${shortDate(date)} `;
-    msg.textContent = `已記下：${when}${p.name} ${money(p.amount)}，「${acc.name}」${left < 0 ? `透支 ${money(-left)}` : `剩 ${money(left)}`}`;
+    msg.textContent = `已記下：${when}${p.name} ${money(p.amount)}` + (left === null ? '' : `，「${acc.name}」${left < 0 ? `透支 ${money(-left)}` : `剩 ${money(left)}`}`);
     input.value = '';
     updateQuickExpPreview();
     renderQuickExpToday();
@@ -4065,12 +4070,19 @@ document.getElementById('qeText').addEventListener('keydown', (e) => { if (e.key
 document.getElementById('qeAcc').addEventListener('change', () => { prefs.lastExpAcc = document.getElementById('qeAcc').value; savePrefs(); updateQuickExpPreview(); });
 document.getElementById('qeNoAcc').addEventListener('click', () => { toggleModal(false, 'quickExpModal'); openRewards(); });
 
-/* --- 帳戶與記帳開關：時長設定的 accOn 為 true＝開（會同步，機器人也照著做）；沒設定＝關。
- * expOff 是舊版的開關（只管記帳、預設開），一起寫給還沒更新的裝置和機器人看。 --- */
-function expenseOn() { return timerSettings.accOn === true; }
-function applyExpenseSwitch() { document.documentElement.classList.toggle('exp-off', !expenseOn()); }
+/* --- 記帳功能開關：時長設定的 expOff 為 true＝關閉（會同步，機器人也照著做）；沒設定＝開 ---
+ * --- 獎勵功能開關：rewardOn 為 true＝開；沒設定＝關（星星、等級、商店、帳戶存入與底薪都藏起來，資料保留） --- */
+function expenseOn() { return timerSettings.expOff !== true; }
+function rewardsOn() { return timerSettings.rewardOn === true; }
+function applyExpenseSwitch() {
+    document.documentElement.classList.toggle('exp-off', !expenseOn());
+    document.documentElement.classList.toggle('rw-off', !rewardsOn());
+}
+document.getElementById('setRewardOn').addEventListener('change', (e) => {
+    timerSettings.rewardOn = e.target.checked;
+    saveTimerSettings(); renderSettings(); updateRewardBadge();
+});
 document.getElementById('setExpOn').addEventListener('change', (e) => {
-    timerSettings.accOn = e.target.checked;
     timerSettings.expOff = !e.target.checked;
     saveTimerSettings(); renderSettings();
 });
@@ -4157,7 +4169,7 @@ function openTaskPicker(purpose) {
     document.getElementById('ptSkip').textContent = purpose === 'start' ? '先開始，之後再選' : (forLog ? '不用了' : '不指定');
     document.getElementById('ptNote').textContent = purpose === 'start'
         ? '只記在時間記錄，不會加進任務條；任務條上有同名、還沒完成的任務，一樣會推進它的進度。'
-        : (forLog ? '選了之後，這段專注會記在這個任務底下（點數也照它的類別算）。' : '');
+        : (forLog ? `選了之後，這段專注會記在這個任務底下${rewardsOn() ? '（點數也照它的類別算）' : ''}。` : '');
     const input = document.getElementById('ptName');
     input.value = purpose === 'session' && session ? session.task : '';
     const box = document.getElementById('ptRecent');
@@ -4826,6 +4838,7 @@ window.addEventListener('DOMContentLoaded', () => {
     setTimeout(checkNewDay, 2500); // 稍等一下，讓雲端同步先把別台裝置的最新狀態帶進來
     setTimeout(() => autoDriveSave(true), 9000); // 每次開啟也更新一次雲端硬碟的檔案（等同步連上之後）
     setTimeout(checkBackupReminder, 12000);
+    setTimeout(() => { if (!rewardsOn()) settleRewards(); }, 15000); // 獎勵關著時沒人打開獎勵視窗，由這裡結算，舊記錄過期後點數才不會少
     document.addEventListener('visibilitychange', () => setTimeout(checkBackupReminder, 1500));
 });
 
