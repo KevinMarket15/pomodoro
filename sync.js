@@ -46,14 +46,20 @@ const signOutBtn = document.getElementById('syncSignOut');
  * 注意這只是擋畫面；真正保護資料的是 Firestore 規則。 */
 const gateMsg = document.getElementById('gateMsg');
 const gateBtn = document.getElementById('gateSignIn');
-const GATE_DEFAULT = '請用 Google 帳號登入後使用。';
+const gateLocalBtn = document.getElementById('gateLocal');
+const GATE_DEFAULT = '選一種方式開始使用。';
 let gateNotice = ''; // 下一次回到登入畫面時要顯示的說明（例如這個帳號沒有權限）
 function unlock() { document.documentElement.classList.add('unlocked'); }
-function lock(msg, canSignIn = true) {
+// canLocal：要不要給「不登入」（正在確認帳號時先不給，免得按到一半）
+function lock(msg, canSignIn = true, canLocal = true) {
     document.documentElement.classList.remove('unlocked');
     gateMsg.textContent = msg;
     gateBtn.style.display = canSignIn ? '' : 'none';
+    gateLocalBtn.style.display = document.getElementById('gateNote').style.display = canLocal ? '' : 'none';
 }
+// 不登入：記在這台裝置，重新整理後就不載入 Firebase。知道網址的人都能這樣用，
+// 看不到任何人的雲端資料（那是 Firestore 規則在擋）。
+gateLocalBtn.onclick = () => { app.setLocalOnly(true); location.reload(); };
 
 /* --- 本機同步資訊 --- */
 function readMeta() {
@@ -367,7 +373,7 @@ function disconnect() {
 async function connect(user) {
     disconnect();
     const known = readMeta().uid === user.uid; // 這台裝置以前確認過這個帳號有權限
-    if (!known) lock('確認帳號中…', false);
+    if (!known) lock('確認帳號中…', false, false);
     try {
         await onSignedIn(user); // 第一步就會讀雲端資料，規則不允許的帳號會在這裡被拒絕
         unlock();
@@ -377,7 +383,7 @@ async function connect(user) {
         if (err && err.code === 'permission-denied') {
             // 這個帳號不在 Firestore 規則允許的範圍內
             const m = readMeta(); if (m.uid === user.uid) { m.uid = null; writeMeta(m); }
-            gateNotice = `${user.email || '這個帳號'} 沒有使用權限。\n請改用有權限的 Google 帳號登入。`;
+            gateNotice = `${user.email || '這個帳號'} 沒有雲端同步的權限。\n可以換一個帳號，或選「不登入」直接使用。`;
             fb.signOut(auth).catch(() => {});
             return;
         }
@@ -539,10 +545,26 @@ window.pomodoroSync = {
     }
 };
 
+// 不登入的裝置：不連 Firebase，雲端視窗改成說明和「改用 Google 登入」
+function startLocalOnly() {
+    // 預設類別先存起來，桌寵的任務清單才看得到。要等畫面上的類別畫好，太早存會存成空的
+    window.addEventListener('DOMContentLoaded', () => app.ensureSaved());
+    unlock();
+    fab.dataset.state = 'local';
+    statusEl.textContent = '沒有登入，資料只存在這台裝置。';
+    signInBtn.textContent = '改用 Google 登入';
+    signInBtn.onclick = () => {
+        if (!confirm('改用 Google 登入後，這台裝置的資料會帶過去同步。\n這個網站的雲端同步要有權限的帳號才能用。\n\n要回到登入畫面嗎？')) return;
+        app.setLocalOnly(false);
+        location.reload();
+    };
+}
+
 /* --- 啟動 --- */
 async function start() {
     if (!firebaseConfig) { unlock(); return; } // 還沒設定 Firebase：沒有同步，也沒有登入門檻
     fab.style.display = '';
+    if (app.isLocalOnly()) { startLocalOnly(); return; }
     setStatus('connecting', '載入同步功能中…');
     try {
         const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;

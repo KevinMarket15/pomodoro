@@ -207,8 +207,8 @@ class Ctx {
 /* ---------- 讀取各份資料（格式和 script.js 的 clean* 一致） ---------- */
 function timerConf(ctx) { return { focus: 1500, short: 300, long: 900, countUp: false, longEvery: 4, autoStart: false, ...(ctx.get('timer') || {}) }; }
 function longEvery(T) { const n = Math.round(Number(T.longEvery)); return n >= 2 && n <= 8 ? n : 4; }
-// 記帳功能：網頁設定的 expOff 為 true＝關閉（同 script.js 的 expenseOn）
-function expenseOn(T) { return T.expOff !== true; }
+// 帳戶與記帳：網頁設定的 accOn 為 true＝開，沒設定＝關（同 script.js 的 expenseOn）
+function expenseOn(T) { return T.accOn === true; }
 function askMinutes(T) { return cleanInt(T.askMin, 0, 600, 90); }
 function botOf(ctx) { const b = ctx.get('bot') || {}; ctx.docs.bot.obj = b; return b; }
 function touchBot(ctx) { ctx.dirty.add('bot'); return botOf(ctx); }
@@ -693,7 +693,7 @@ async function showDay(ctx, date) {
     const today = dateKey(ctx.now), first = earliestLogDate(ctx);
     if (date > today) { ctx.say('那天還沒到喔 😄'); return; }
     if (date < first) { ctx.say('記錄只保留一年，更早的查不到了。'); return; }
-    await ctx.load('done', 'rewards');
+    await ctx.load('done', 'rewards', 'timer');
     // 前一天開始、跨過午夜的那段也要算進這天的蕃茄（和網頁一樣，蕃茄看結束時間、分鐘看開始時間）
     const logs = await logsOfDays(ctx, addDays(date, -1), date);
     const focus = logs.filter(l => l.mode === 'focus');
@@ -715,7 +715,7 @@ async function showDay(ctx, date) {
         lines.push(`${hm(s.session.start)}– ${clip(s.session.task || '未指定任務', 20)} 已 ${Math.round(live / 60)} 分（${s.isRunning ? '進行中' : '暫停中'}）`);
     }
     const done = doneByDate(ctx)[date] || [];
-    const r = rewardsOf(ctx), accounts = accountsOf(r), ex = expensesOn(r, date);
+    const r = rewardsOf(ctx), accounts = accountsOf(r), ex = expenseOn(timerConf(ctx)) ? expensesOn(r, date) : [];
     const more = (list, n, unit) => (list.length > n ? [`……還有 ${list.length - n} ${unit}`] : []);
     const out = [`📅 ${md(date)}${date === today ? '今天' : ''}的記錄`];
     const sum = statsText({ sec, pomo, done: done.length });
@@ -737,7 +737,7 @@ async function showWeek(ctx, mon) {
     const today = dateKey(ctx.now), first = earliestLogDate(ctx), sun = addDays(mon, 6);
     if (mon > today) { ctx.say('那週還沒到喔 😄'); return; }
     if (sun < first) { ctx.say('記錄只保留一年，更早的查不到了。'); return; }
-    await ctx.load('done', 'rewards');
+    await ctx.load('done', 'rewards', 'timer');
     const logs = await logsOfDays(ctx, addDays(mon, -1), sun);
     const done = doneByDate(ctx), r = rewardsOf(ctx), s = stateOf(ctx);
     const out = [`📅 ${md(mon)} ～ ${md(sun)} 這週的記錄`, ''];
@@ -750,7 +750,7 @@ async function showWeek(ctx, mon) {
         logs.forEach(l => { if (l.mode !== 'focus') return; if (dateKey(l.start) === d) sec += l.actualSec || 0; if (dateKey(l.end) === d) pomo += pomodorosOf(l); });
         if (s.session && s.session.mode === 'focus' && dateKey(s.session.start) === d) sec += liveActiveSec(s, ctx.now);
         const nDone = (done[d] || []).length;
-        const spent = expensesOn(r, d).reduce((a, x) => a + (x.amount || 0), 0);
+        const spent = !expenseOn(timerConf(ctx)) ? 0 : expensesOn(r, d).reduce((a, x) => a + (x.amount || 0), 0);
         tSec += sec; tPomo += pomo; tDone += nDone; tSpent += spent;
         const p = [];
         if (sec) p.push(`${Math.round(sec / 60)} 分`);
@@ -926,7 +926,7 @@ const HELP = [
     '・開始 寫報告：直接開始做「寫報告」',
     '・暫停／繼續／結束（正數可以「結束 15:30」「結束 20分鐘前」）',
     '・休息：開始休息',
-    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改；網頁設定關掉記帳時不記）',
+    '・120 午餐：記一筆支出（記到上次用的帳戶，可以再改；要先在網頁 ⚙ 設定打開「帳戶與記帳」）',
     '・任務：看建議和任務庫，點了可以開始或排進任務條',
     '・在看直播：把「看直播」排進任務條（開頭打「在」）',
     '・待辦 買牛奶：加進任務庫的「待辦」類別（開頭打類別名稱）；或傳「加 買牛奶」再選類別',
@@ -1100,7 +1100,7 @@ async function onText(ctx, text) {
     const p = parseExpense(t);
     if (p) {
         await ctx.load('bot', 'timer');
-        if (!expenseOn(timerConf(ctx))) { ctx.say('記帳功能已經關掉了，所以沒有記下這筆。要記帳的話，到網頁的 ⚙ 設定打開「記帳功能」。'); return; }
+        if (!expenseOn(timerConf(ctx))) { ctx.say('記帳功能是關著的，所以沒有記下這筆。要記帳的話，到網頁的 ⚙ 設定打開「帳戶與記帳」。'); return; }
         await addExpense(ctx, p); return;
     }
     ctx.say('我看不太懂 😅 傳「說明」看看可以怎麼跟我說。');

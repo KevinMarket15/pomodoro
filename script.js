@@ -1,10 +1,14 @@
 /* 版本編號：每次更新網站都要改（格式：年.月.日.當天第幾次），設定視窗與使用說明的最下面會顯示 */
-const APP_VERSION = '2026.12.9.1';
+const APP_VERSION = '2026.12.15.2';
 
 /* 登入門檻：這台裝置以前登入並確認過權限，就先把登入畫面收起來（離線也能用）；
  * 之後由 sync.js 確認登入狀態，沒登入或沒權限會再蓋回去。 */
+/* 選過「不登入」的裝置：不載入 Firebase，資料只存在這裡；html 加上 local-only，藏起要登入才有的功能。 */
+const LOCAL_ONLY_KEY = 'pomodoro_local_only';
+const isLocalOnly = () => localStorage.getItem(LOCAL_ONLY_KEY) === '1';
 try {
-    if (JSON.parse(localStorage.getItem('pomodoro_sync_meta') || '{}').uid) document.documentElement.classList.add('unlocked');
+    if (isLocalOnly()) document.documentElement.classList.add('unlocked', 'local-only');
+    else if (JSON.parse(localStorage.getItem('pomodoro_sync_meta') || '{}').uid) document.documentElement.classList.add('unlocked');
 } catch (err) {}
 const isUnlocked = () => document.documentElement.classList.contains('unlocked');
 
@@ -215,10 +219,41 @@ window.exportData = function() {
         categories: readStoredJSON(STORAGE_KEY_CATS) || [],
         schedule: readStoredJSON(STORAGE_KEY_SCHED) || [],
         logs: loadLogs(),
+        rewards: readStoredJSON(STORAGE_KEY_REWARDS),
+        reminders: loadReminders(),
+        done: loadDone(),
+        timer: { ...timerSettings, driveFileId: undefined, dayStarted: undefined },
         timestamp: new Date().toISOString()
     };
     downloadFile(`pomodoro_backup_${todayKey()}.json`, JSON.stringify(data, null, 2), 'application/json');
+    prefs.backupAt = Date.now(); savePrefs();
 };
+
+// 沒有雲端的裝置：用了一陣子就提醒匯出備份（14 天沒備份過才問，一天最多問一次）
+const BACKUP_EVERY_MS = 14 * 24 * 60 * 60 * 1000;
+function checkBackupReminder() {
+    if (!isLocalOnly() || document.hidden || isRunning || prefs.backupAskedDay === todayKey()) return;
+    const logs = loadLogs();
+    if (!logs.length) return;
+    const since = prefs.backupAt || Math.min(...logs.map(l => l.start));
+    if (Date.now() - since < BACKUP_EVERY_MS) return;
+    if (document.getElementById('toast').classList.contains('show')) return; // 別蓋掉時間到的提示
+    prefs.backupAskedDay = todayKey(); savePrefs();
+    showToast('你的資料只存在這台裝置，換電腦或清掉瀏覽器資料就沒了。要匯出一份備份嗎？', '匯出', exportData, 30000);
+}
+
+// 備份裡的時長設定：只收認得的欄位，數字不合理就不理它
+function applyBackupTimer(t) {
+    const out = {};
+    ['focus', 'short', 'long'].forEach(k => { const n = cleanInt(t[k], 1, 24 * 3600, null); if (n !== null) out[k] = n; });
+    const every = cleanInt(t.longEvery, 2, 8, null); if (every !== null) out.longEvery = every;
+    const ask = cleanInt(t.askMin, 0, 600, null); if (ask !== null) out.askMin = ask;
+    ['autoStart', 'expOff', 'accOn'].forEach(k => { if (typeof t[k] === 'boolean') out[k] = t[k]; });
+    if (t.expRemind === '' || cleanTime(t.expRemind)) out.expRemind = t.expRemind;
+    if (t.secretary && typeof t.secretary === 'object' && !Array.isArray(t.secretary)) out.secretary = t.secretary;
+    Object.assign(timerSettings, out);
+    saveTimerSettings();
+}
 
 window.importData = function(input) {
     const file = input.files[0];
@@ -242,6 +277,11 @@ window.importData = function(input) {
                 });
                 saveLogs(logs);
             }
+            // 獎勵、提醒、完成歷史：和這台裝置的合併，只加不刪（舊版的備份沒有這幾項）
+            [[STORAGE_KEY_REWARDS, data.rewards], [STORAGE_KEY_REMIND, data.reminders], [STORAGE_KEY_DONE, data.done]].forEach(([key, value]) => {
+                if (value && typeof value === 'object') storeSet(key, mergeStored(key, null, localStorage.getItem(key), JSON.stringify(value)));
+            });
+            if (data.timer && typeof data.timer === 'object') applyBackupTimer(data.timer);
             if (window.pomodoroSync) await window.pomodoroSync.flush(); // 重新整理前先把匯入的資料傳上雲端
             alert('匯入成功！'); location.reload();
         } catch (err) { alert('檔案格式不對，沒有匯入任何資料。'); }
@@ -2953,14 +2993,15 @@ function renderRewards() {
         hist.appendChild(rewardEl('div', 'rw-day', `${shortDate(d)}（${weekdayText(d)}）賺到 ${day.e} 點`
             + (day.s ? `，兌換 ${day.s} 點` : '') + (day.ds ? `，存入帳戶 ${day.ds} 點` : '')));
         const name = id => { const a = rewardAccounts(r).find(x => x.id === id); return a ? a.name : '已刪除的帳戶'; };
+        // money：只和錢有關的項目，帳戶功能關閉時不列（存入會用掉星星，所以照列）
         const entries = [
             ...r.redeems.map(x => ({ at: x.at, text: x.name, val: `−${x.cost} ⭐`, title: '取消這次兌換（退回點數）', undo: () => cancelRewardEntry('redeems', x.id) })),
             ...r.deposits.map(x => ({ at: x.at, text: `存入「${name(x.acc)}」`, val: `−${x.stars} ⭐ → ${money(x.amount)}`, title: '取消這次存入（退回星星）', undo: () => cancelRewardEntry('deposits', x.id) })),
-            ...r.grants.map(x => ({ at: x.at, text: `「${name(x.acc)}」本月底薪`, val: `+${money(x.amount)}` })),
-            ...r.expenses.map(x => ({ at: x.at, text: `${name(x.acc)}：${x.name || '支出'}`, val: `−${money(x.amount)}`, title: '刪除這筆支出', undo: () => cancelRewardEntry('expenses', x.id) })),
-            ...r.transfers.map(x => ({ at: x.at, text: `轉帳 ${name(x.from)} → ${name(x.to)}`, val: money(x.amount), title: '取消這次轉帳', undo: () => cancelRewardEntry('transfers', x.id) }))
+            ...r.grants.map(x => ({ at: x.at, text: `「${name(x.acc)}」本月底薪`, val: `+${money(x.amount)}`, money: true })),
+            ...r.expenses.map(x => ({ at: x.at, text: `${name(x.acc)}：${x.name || '支出'}`, val: `−${money(x.amount)}`, title: '刪除這筆支出', undo: () => cancelRewardEntry('expenses', x.id), money: true })),
+            ...r.transfers.map(x => ({ at: x.at, text: `轉帳 ${name(x.from)} → ${name(x.to)}`, val: money(x.amount), title: '取消這次轉帳', undo: () => cancelRewardEntry('transfers', x.id), money: true }))
         ];
-        entries.filter(x => dateKey(x.at) === d).sort((a, b) => b.at - a.at).forEach(x => {
+        entries.filter(x => dateKey(x.at) === d && (expenseOn() || !x.money)).sort((a, b) => b.at - a.at).forEach(x => {
             const row = rewardRow('rw-item rw-redeem');
             row.appendChild(rewardEl('span', 'rw-item-name', `${clockText(x.at)} ${x.text}`));
             row.appendChild(rewardEl('span', 'rw-item-cost', x.val));
@@ -3049,6 +3090,7 @@ function transferable(st) { return Math.max(0, st.balance - Math.max(0, st.month
 
 // 每月底薪：每個月第一次打開時發放（編號含月份，兩台裝置各自發也只會算一次）
 function grantBaseSalaries() {
+    if (!expenseOn()) return; // 帳戶功能關閉時不發
     const r = loadRewards();
     const month = thisMonth();
     let changed = false;
@@ -3440,9 +3482,10 @@ function rewardExportData(from, to) {
         row(x.at, dateKey(x.at), '存入', accName(x.acc), '星星存入帳戶', -x.stars, x.amount);
         sum.depositStars += x.stars; accSum(x.acc).dep += x.amount;
     });
-    r.grants.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '底薪', accName(x.acc), '每月底薪', '', x.amount); accSum(x.acc).base += x.amount; });
-    r.expenses.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '支出', accName(x.acc), x.name || '支出', '', -x.amount); accSum(x.acc).exp += x.amount; });
-    r.transfers.filter(x => inRange(x.at)).forEach(x => {
+    const on = expenseOn(); // 帳戶功能關閉時，匯出只留和星星有關的
+    if (on) r.grants.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '底薪', accName(x.acc), '每月底薪', '', x.amount); accSum(x.acc).base += x.amount; });
+    if (on) r.expenses.filter(x => inRange(x.at)).forEach(x => { row(x.at, dateKey(x.at), '支出', accName(x.acc), x.name || '支出', '', -x.amount); accSum(x.acc).exp += x.amount; });
+    if (on) r.transfers.filter(x => inRange(x.at)).forEach(x => {
         row(x.at, dateKey(x.at), '轉帳', `${accName(x.from)} → ${accName(x.to)}`, '帳戶之間轉帳', '', x.amount);
         accSum(x.from).tout += x.amount; accSum(x.to).tin += x.amount;
     });
@@ -3455,8 +3498,8 @@ function rewardExportData(from, to) {
         a.dep += v[0]; a.base += v[1]; a.exp += v[2]; a.tin += v[3]; a.tout += v[4];
         sum.depositStars += v[5];
     }));
-    const lines = [`賺到 ${sum.e} 顆星，兌換 ${sum.redeem} 顆，存入帳戶 ${sum.depositStars} 顆`];
-    Object.entries(sum.acc).forEach(([id, a]) => {
+    const lines = [`賺到 ${sum.e} 顆星，兌換 ${sum.redeem} 顆` + (on || sum.depositStars ? `，存入帳戶 ${sum.depositStars} 顆` : '')];
+    if (on) Object.entries(sum.acc).forEach(([id, a]) => {
         const parts = [];
         if (a.dep) parts.push(`存入 ${money(a.dep)}`);
         if (a.base) parts.push(`底薪 ${money(a.base)}`);
@@ -3945,7 +3988,7 @@ function renderQuickExpDate() {
 }
 function openQuickExpense() {
     if (!isUnlocked()) return;
-    if (!expenseOn()) { showToast('記帳功能已關閉，可以在 ⚙ 設定打開', null, null, 5000); return; }
+    if (!expenseOn()) { showToast('記帳功能已關閉，可以在 ⚙ 設定打開「帳戶與記帳」', null, null, 5000); return; }
     if (!document.getElementById('quickExpModal').classList.contains('show')) qeDate = null; // 每次打開都從今天開始
     const r = loadRewards();
     const accounts = rewardAccounts(r);
@@ -4022,10 +4065,12 @@ document.getElementById('qeText').addEventListener('keydown', (e) => { if (e.key
 document.getElementById('qeAcc').addEventListener('change', () => { prefs.lastExpAcc = document.getElementById('qeAcc').value; savePrefs(); updateQuickExpPreview(); });
 document.getElementById('qeNoAcc').addEventListener('click', () => { toggleModal(false, 'quickExpModal'); openRewards(); });
 
-/* --- 記帳功能開關：時長設定的 expOff 為 true＝關閉（會同步，機器人也照著做）；沒設定＝開 --- */
-function expenseOn() { return timerSettings.expOff !== true; }
+/* --- 帳戶與記帳開關：時長設定的 accOn 為 true＝開（會同步，機器人也照著做）；沒設定＝關。
+ * expOff 是舊版的開關（只管記帳、預設開），一起寫給還沒更新的裝置和機器人看。 --- */
+function expenseOn() { return timerSettings.accOn === true; }
 function applyExpenseSwitch() { document.documentElement.classList.toggle('exp-off', !expenseOn()); }
 document.getElementById('setExpOn').addEventListener('change', (e) => {
+    timerSettings.accOn = e.target.checked;
     timerSettings.expOff = !e.target.checked;
     saveTimerSettings(); renderSettings();
 });
@@ -4677,6 +4722,9 @@ window.pomodoroApp = {
     },
     loadLogs, saveLogs,
 
+    isLocalOnly,
+    setLocalOnly(on) { if (on) localStorage.setItem(LOCAL_ONLY_KEY, '1'); else localStorage.removeItem(LOCAL_ONLY_KEY); },
+
     // 預設類別還沒存過時先存起來，才有東西可以上傳
     ensureSaved() { if (!localStorage.getItem(STORAGE_KEY_CATS)) saveCategories(); },
 
@@ -4777,6 +4825,8 @@ window.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
     setTimeout(checkNewDay, 2500); // 稍等一下，讓雲端同步先把別台裝置的最新狀態帶進來
     setTimeout(() => autoDriveSave(true), 9000); // 每次開啟也更新一次雲端硬碟的檔案（等同步連上之後）
+    setTimeout(checkBackupReminder, 12000);
+    document.addEventListener('visibilitychange', () => setTimeout(checkBackupReminder, 1500));
 });
 
 /* --- 蛞蝓貓桌寵（SlugcatPomodoro）連線 ---

@@ -479,6 +479,13 @@ html.unlocked .gate { display: none; }
 .gate-title { font-size: 1.4rem; font-weight: 300; margin-top: 6px; }
 .gate-msg { font-size: 0.9rem; color: var(--muted); line-height: 1.6; white-space: pre-line; min-height: 1.6em; }
 .gate-card .action-btn { flex: none; width: 100%; margin-top: 6px; }
+.gate-note { font-size: 0.8rem; color: var(--muted); line-height: 1.6; }
+
+/* --- 不登入的裝置：藏起要登入才有的功能，顯示對應的說明 --- */
+.local-note { display: none; }
+html.local-only .cloud-only { display: none !important; }
+html.local-only ul.local-note { display: block; }
+html.local-only li.local-note { display: list-item; }
 
 a.action-btn { text-decoration: none; }
 

@@ -24,6 +24,8 @@
         <div class="gate-title">蕃茄鐘排程器</div>
         <div class="gate-msg" id="gateMsg">載入中…</div>
         <button class="action-btn export big" id="gateSignIn" style="display:none">使用 Google 登入</button>
+        <button class="action-btn big" id="gateLocal" style="display:none">不登入，只存在這台裝置</button>
+        <div class="gate-note" id="gateNote" style="display:none">登入才能在手機和電腦之間同步，要有權限的帳號。不登入也能完整計時，資料不會傳到網路上。</div>
     </div>
 </div>
 
@@ -65,11 +67,15 @@
         <div class="modal-section">
             <div class="modal-title">雲端同步</div>
             <div class="sync-status" id="syncStatus">尚未登入</div>
-            <ul class="modal-list">
+            <ul class="modal-list local-note">
+                <li>任務、行程、記錄和設定都存在這台裝置，不會傳到網路上，也不會出現在別台裝置。</li>
+                <li>清掉瀏覽器資料、換電腦或重灌前，先到「?」使用說明最下面按「匯出」存一份備份；在新的裝置按「匯入」就會回來。</li>
+            </ul>
+            <ul class="modal-list cloud-only">
                 <li>用 Google 帳號登入後，登入同一帳號的手機與電腦會自動同步：任務庫、今日行程、時間記錄（含今日蕃茄數）與時長設定。</li>
                 <li>正在進行的計時也會同步：在電腦按開始，手機會接著顯示同一段計時；暫停、重置也一樣。時間到時兩台都會提醒。</li>
                 <li>離線時照常使用，恢復連線後會自動上傳。</li>
-                <li>這個網頁要登入後才能使用。登出時會清除這台裝置上的資料，雲端的資料不受影響，再登入就會同步回來。</li>
+                <li>登出時會清除這台裝置上的資料，雲端的資料不受影響，再登入就會同步回來。</li>
             </ul>
             <div class="data-actions">
                 <button class="action-btn export" id="syncSignIn">使用 Google 登入</button>
@@ -186,7 +192,7 @@
                 <button class="action-btn" id="aiPlanAppend">加到行程後面</button>
             </div>
         </div>
-        <div class="modal-section">
+        <div class="modal-section cloud-only">
             <div class="modal-title">存到 Google 雲端硬碟</div>
             <div class="setting-note top">把任務庫、今日行程、今日記錄和最近 30 天的彙總，存成雲端硬碟裡的「蕃茄鐘記錄.md」，讓有連接雲端硬碟的 AI 直接讀取，不用每次複製貼上。第一次會請你授權；網站只能讀寫它自己建立的這個檔案，看不到硬碟裡的其他東西。</div>
             <div class="setting-note top">存過一次之後，每段專注結束時會自動更新。Google 的授權每小時會過期，過期後要再按一次這個按鈕。</div>
@@ -240,7 +246,7 @@
                 <input type="checkbox" class="switch" id="setBgAudio">
             </label>
             <label class="setting-row">
-                <span class="setting-label">記帳功能<small>關掉後隱藏記帳按鈕與記帳提醒，Telegram 機器人也不會把「120 午餐」當成支出；已經記的資料會保留，打開就回來</small></span>
+                <span class="setting-label">帳戶與記帳<small>把星星存成錢、記支出。預設關閉：隱藏獎勵裡的帳戶、記帳按鈕與記帳提醒，Telegram 機器人也不記帳；以前的資料會保留，打開就回來</small></span>
                 <input type="checkbox" class="switch" id="setExpOn">
             </label>
             <div class="exp-only">
@@ -266,8 +272,8 @@
         <div class="modal-section">
             <div class="modal-title">快速開啟</div>
             <ul class="modal-list">
-                <li>用下面的連結打開網頁，會直接跳出記帳框，或直接問你要做什麼並開始專注。可以加成瀏覽器書籤，或在手機瀏覽器打開連結後，從選單「加到主畫面」做成捷徑。</li>
-                <li>安裝成 App 的 Chrome：在主畫面長按蕃茄鐘圖示，也有這兩個捷徑。</li>
+                <li>用下面的連結打開網頁，會直接問你要做什麼並開始專注<span class="exp-only">，或直接跳出記帳框</span>。可以加成瀏覽器書籤，或在手機瀏覽器打開連結後，從選單「加到主畫面」做成捷徑。</li>
+                <li>安裝成 App 的 Chrome：在主畫面長按蕃茄鐘圖示，也有「開始專注」的捷徑。</li>
             </ul>
             <div class="data-actions">
                 <a class="action-btn link-btn exp-only" href="./?do=expense">💸 記帳</a>
@@ -320,8 +326,8 @@
                 <div class="rw-level-track"><div class="rw-level-fill" id="rwLevelFill"></div></div>
                 <div class="setting-note top" id="rwLevelNote"></div>
             </div>
-            <div class="stats-heading">帳戶（把星星存成可以花的錢）</div>
-            <div class="rw-fund">
+            <div class="stats-heading exp-only">帳戶（把星星存成可以花的錢）</div>
+            <div class="rw-fund exp-only">
                 <div id="acList"></div>
                 <div class="setting-note top" id="fdNote"></div>
                 <div class="rw-add" id="fdSetup">
@@ -363,7 +369,7 @@
                 <div id="rwWeights"></div>
                 <div class="setting-note">依任務所在的類別、按實際專注分鐘數計算（例如 10 點的類別專注 30 分鐘得 20 點），蕃茄設多長都一樣公平；只有算成蕃茄的專注才有點數（不到 5 分鐘不算）。娛樂類可以設成 0 點。修改後，最近 7 天的點數會照新設定重算；更早的已經結算，不會改變。</div>
             </details>
-            <details class="rw-details" id="fdSettings">
+            <details class="rw-details exp-only" id="fdSettings">
                 <summary>帳戶設定</summary>
                 <div class="setting-row setting-col">
                     <span class="setting-label">匯率怎麼算</span>
@@ -412,7 +418,7 @@
                     <button class="action-btn" id="exMd">⬇ Markdown</button>
                     <button class="action-btn" id="exCopy">📋 複製</button>
                 </div>
-                <div class="setting-note">包含賺到與花掉的星星、各帳戶的存入、底薪、支出與轉帳。明細和時間記錄一樣保留一年，更早的只留每月總數。CSV 可以用 Excel 或 Google 試算表開；Markdown 和「複製」適合貼到筆記或給 AI 看。</div>
+                <div class="setting-note">包含賺到與花掉的星星<span class="exp-only">、各帳戶的存入、底薪、支出與轉帳</span>。明細和時間記錄一樣保留一年，更早的只留每月總數。CSV 可以用 Excel 或 Google 試算表開；Markdown 和「複製」適合貼到筆記或給 AI 看。</div>
             </details>
             <details class="rw-details">
                 <summary>最近 7 天的點數紀錄</summary>
@@ -482,10 +488,10 @@
             </div>
             <div class="setting-note">秘書會從任務條、今天的固定任務、最近做過的任務裡挑一件建議你，按「▶ 開始」就開始計時；沒力氣時按「只做 5 分鐘」，5 分鐘到會問你要不要繼續，停下來也會記在時間記錄。網頁要開著才會說話：手機網頁在背景會被暫停，回到網頁時才會出現。</div>
         </div>
-        <div class="modal-section">
+        <div class="modal-section cloud-only">
             <div class="modal-title">🤖 聊天機器人</div>
             <div class="setting-row setting-col">
-                <span class="setting-label">主動訊息傳到<small>網頁關著也會收到：計時結束、定時提醒、記帳提醒，以及秘書的關心（秘書關掉時只送前三種）</small></span>
+                <span class="setting-label">主動訊息傳到<small>網頁關著也會收到：計時結束、定時提醒<span class="exp-only">、記帳提醒</span>，以及秘書的關心（秘書關掉時只送前面幾種）</small></span>
                 <div class="seg" id="secBot">
                     <button class="seg-btn" data-v="telegram">Telegram</button>
                     <button class="seg-btn" data-v="off">不傳</button>
@@ -503,7 +509,7 @@
                 <span class="setting-label">你的帳號編號<small id="secUid">登入後顯示</small></span>
                 <button class="action-btn" id="secCopyUid">複製</button>
             </div>
-            <div class="setting-note">在 Telegram 打「120 午餐」就能記帳，打「開始 寫報告」就開始計時。機器人要先照<a href="https://github.com/KevinMarket15/pomodoro/blob/main/bot/README.md" target="_blank" rel="noopener">設定說明</a>建立一次，帳號編號會用到。</div>
+            <div class="setting-note">在 Telegram <span class="exp-only">打「120 午餐」就能記帳，</span>打「開始 寫報告」就開始計時。機器人要先照<a href="https://github.com/KevinMarket15/pomodoro/blob/main/bot/README.md" target="_blank" rel="noopener">設定說明</a>建立一次，帳號編號會用到。</div>
         </div>
     </div>
 </div>
@@ -694,21 +700,22 @@
                 <li><strong>目前任務：</strong>凹槽最上面的任務就是目前任務（以按下開始時為準）。要換任務，把它拖到最上面。</li>
                 <li><strong>時間記錄：</strong>每段專注與休息結束後會自動記錄時間、任務與實際時長（中途結束的標示「中斷」），保留一年。按凹槽下方「時間記錄」查看，用 ‹ › 切換到過去有記錄的日子；可匯出當天的 CSV（試算表）或 Markdown（筆記），或一次匯出全部記錄的 CSV。</li>
                 <li><strong>秘書：</strong>右上角 💬。打開網頁、休息結束或一陣子沒計時，秘書會建議你現在做什麼，按「▶ 開始」就開始；沒力氣時按「只做 5 分鐘」。做完會鼓勵你，晚上會回顧今天。什麼時段可以來問、語氣、要不要念出來，都在 💬 裡設定。</li>
-                <li><strong>聊天機器人：</strong>照 💬 裡的設定說明建立 Telegram 機器人後，網頁關著也會收到計時結束、提醒和秘書的關心；在 Telegram 打「120 午餐」記帳、「開始 寫報告」開始計時、「結束」結束，網頁打開時會同步。</li>
-                <li><strong>快速記帳：</strong>按計時器下方的「💸 記帳」（或右上角選單），在同一格打「120 午餐」按記下就好，帳戶會用上次選的。每天晚上 9 點會提醒你記帳（⚙ 設定裡可以改時間或關掉）。不想記帳的話，可以在 ⚙ 設定把「記帳功能」整個關掉，按鈕和提醒都會隱藏，資料保留。</li>
+                <li class="cloud-only"><strong>聊天機器人：</strong>照 💬 裡的設定說明建立 Telegram 機器人後，網頁關著也會收到計時結束、提醒和秘書的關心；在 Telegram 打<span class="exp-only">「120 午餐」記帳、</span>「開始 寫報告」開始計時、「結束」結束，網頁打開時會同步。</li>
+                <li class="exp-only"><strong>快速記帳：</strong>按計時器下方的「💸 記帳」（或右上角選單），在同一格打「120 午餐」按記下就好，帳戶會用上次選的。每天晚上 9 點會提醒你記帳（⚙ 設定裡可以改時間或關掉）。不想記帳的話，可以在 ⚙ 設定把「帳戶與記帳」整個關掉，按鈕和提醒都會隱藏，資料保留。</li>
                 <li><strong>沒排任務也能開始：</strong>任務條沒有任務時按開始，會問「現在要做什麼？」，打字或點最近做過的任務就開始；也可以先開始、結束後再選。計時中點計時器下方的任務名稱可以更換。這樣開始的任務只記在時間記錄，不會加進任務條。</li>
                 <li><strong>忘了按結束：</strong>正數計時超過 90 分鐘（⚙ 設定可改）會問你還在做嗎；按結束時可以改成實際結束的時間，記錄就不會多算。</li>
-                <li><strong>快速開啟：</strong>⚙ 設定最下面有「記帳」和「開始專注」的連結，可以加成書籤或手機主畫面捷徑，一點就直接記帳或開始。</li>
+                <li><strong>快速開啟：</strong>⚙ 設定最下面有「開始專注」<span class="exp-only">和「記帳」</span>的連結，可以加成書籤或手機主畫面捷徑，一點就直接開始。</li>
                 <li><strong>補登：</strong>有做事但忘了計時，打開「時間記錄」按「＋ 補登專注」，填任務、幾點開始、做了幾分鐘。和計時一樣算蕃茄（每滿一段專注時長一顆）與點數，記錄上標示「補登」。用 ‹ › 切到別天就能補那一天。</li>
                 <li><strong>懸浮小視窗：</strong>按右上角 ⧉。電腦專用。Chrome／Edge 會直接跳出播放器樣式的子母畫面，上面的暫停鍵可以開始／暫停計時、下一首鍵是跳過；Firefox 不允許網頁自己開子母畫面，會在右下角出現預覽畫面，請再按畫面上的「子母畫面」按鈕（或 Ctrl+Shift+]）。手機主要看通知列的常駐通知；⧉ 在手機 Chrome 會嘗試開子母畫面，其他瀏覽器可以用面板上的「全螢幕」當成全螢幕時鐘。</li>
                 <li><strong>安裝成 App：</strong>手機用瀏覽器選單的「加到主畫面」或「安裝應用程式」，之後可以全螢幕開啟，沒有網路也能用。計時中螢幕不會自動關閉。</li>
-                <li><strong>雲端同步：</strong>按右上角 ☁ 用 Google 登入，手機與電腦登入同一帳號就會自動同步任務庫、行程、記錄與設定。</li>
+                <li class="cloud-only"><strong>雲端同步：</strong>按右上角 ☁ 用 Google 登入，手機與電腦登入同一帳號就會自動同步任務庫、行程、記錄與設定。</li>
+                <li class="local-note"><strong>資料存在哪裡：</strong>你選了不登入，資料只存在這台裝置。隔一陣子按下面的「匯出」存一份備份。</li>
                 <li><strong>編輯任務：</strong>按任務庫任務右上角的 ✎，可以改名、設定預估蕃茄數與固定任務（電腦也可按右鍵刪除）。刪錯了可以按畫面上方的「復原」。</li>
                 <li><strong>預估與完成時間：</strong>行程卡片會顯示「已完成／預估」的蕃茄數；行程上方顯示還剩幾顆、大約幾點做完（照行程順序計算，含休息時間）。點卡片可以看那一張預計幾點做完。</li>
                 <li><strong>固定任務與今日開始：</strong>任務可以設成每週固定幾天。每天第一次開啟時會跳出「今日開始」，列出之前沒做完的任務和今天的固定任務，勾選後開始。</li>
                 <li><strong>定時提醒：</strong>任務條下方「⏰ 定時提醒」按「＋ 新增」，設定時間、要做什麼（可以再設「接著做」）與每週哪幾天。時間到會響鈴、跳通知，按提示列的「開始」就排到任務條最上面。網頁被暫停時不會響，重要的提醒可以按「📅 加到 Google 日曆」。</li>
                 <li><strong>已完成的任務：</strong>會收在任務條下方的「✓ 已完成 N 項」，點一下展開或收起。</li>
-                <li><strong>獎勵：</strong>按右上角 🎁 或計時器下方的 ⭐。完成蕃茄後依任務類別與專注分鐘數賺點數（可以自己調整每個類別每 15 分鐘幾點），用點數在商店兌換你自己設定的獎勵，例如「玩 30 分鐘手遊」；也可以把星星存進自己設定的帳戶（娛樂、購物…）換成錢，吃飯這類必要帳戶可以設每月底薪；花錢時記一筆支出（可以透支），帳戶之間也能轉帳。累計的點數越多等級越高。</li>
+                <li><strong>獎勵：</strong>按右上角 🎁 或計時器下方的 ⭐。完成蕃茄後依任務類別與專注分鐘數賺點數（可以自己調整每個類別每 15 分鐘幾點），用點數在商店兌換你自己設定的獎勵，例如「玩 30 分鐘手遊」<span class="exp-only">；也可以把星星存進自己設定的帳戶（娛樂、購物…）換成錢，吃飯這類必要帳戶可以設每月底薪；花錢時記一筆支出（可以透支），帳戶之間也能轉帳</span>。累計的點數越多等級越高。</li>
                 <li><strong>AI 助理：</strong>右上角 🤖。勾選想請 AI 做的事（排行程、今日檢討、週回顧、月回顧）後複製，貼到你常用的 AI；AI 排好的行程貼回來就會排進今日行程。也可以把資料存到 Google 雲端硬碟，讓有連接雲端硬碟的 AI 直接讀取。</li>
                 <li><strong>統計與設定：</strong>右上角 📊 看每週的專注時間、任務排行與每天完成了哪些任務；⚙ 可以切換深色模式、調整提示音、長休息間隔、自動開始下一段與常駐通知。手機上這些按鈕收在右上角的 ☰ 裡。</li>
                 <li><strong>修改記錄：</strong>在「時間記錄」裡點任務名稱可以改名；點專注的時間可以改開始／結束時間（分鐘和蕃茄照正數規則重算，中間暫停的時間不變）；按右邊的 ✕ 可以刪掉那一筆。聊天機器人傳「記錄」後按「✏️ 修改記錄」也能改。</li>
@@ -716,6 +723,7 @@
         </div>
         <div class="modal-section">
             <div class="modal-title">資料備份</div>
+            <div class="setting-note top">備份包含任務庫、行程、時間記錄、獎勵與記帳、定時提醒和時長設定。匯入時，記錄、獎勵和提醒會和現有的合併，任務庫和行程會換成備份裡的。</div>
             <div class="data-actions">
                 <button class="action-btn export" data-action="export-data">⬇ 匯出</button>
                 <button class="action-btn" data-action="import-data">⬆ 匯入</button>
